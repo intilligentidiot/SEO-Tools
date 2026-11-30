@@ -1,0 +1,56 @@
+{
+  "title_min_length": 50,
+  "title_max_length": 75,
+  "description_min_length": 120,
+  "description_max_length": 165,
+  "allowed_html_langs": ["en", "en-us", "en-au", "en-in"],
+  "allowed_image_formats": ["webp", "svg", "gif"],
+  "max_eager_images": 2,
+  "required_og_tags": [
+    "og:title",
+    "og:locale",
+    "og:url",
+    "og:type",
+    "og:description",
+    "og:image",
+    "og:logo"
+  ],
+  "required_twitter_tags": [
+    "twitter:card",
+    "twitter:site",
+    "twitter:title",
+    "twitter:description",
+    "twitter:image",
+    "twitter:image:alt"
+  ],
+  "required_apple_touch_icon_sizes": [
+    "57x57",
+    "72x72",
+    "76x76",
+    "114x114",
+    "120x120",
+    "144x144",
+    "152x152",
+    "180x180"
+  ],
+  "schema_note": "Use VideoObject and FAQPage schema only when video and FAQ are present on the page.",
+  "schema_rules_by_page_type": {
+    "Home": ["Corporation", "LocalBusiness", "WebSite", "PostalAddress", "Thing"],
+    "Services Landing": ["BreadcrumbList", "CollectionPage"],
+    "Service Pages": ["BreadcrumbList", "Service"],
+    "About Us / Contact Us": ["BreadcrumbList"],
+    "Pricing / Process / Delivery / Team": ["BreadcrumbList"],
+    "Blog Landing": ["BreadcrumbList", "Blog"],
+    "Blog Posts": ["BreadcrumbList", "Article"],
+    "Case Study / Portfolio Landing": ["BreadcrumbList", "CollectionPage"],
+    "Case Study / Portfolio Pages": ["BreadcrumbList", "TechArticle", "DigitalDocument"],
+    "Infographics Landing": ["BreadcrumbList", "CollectionPage"],
+    "Infographics Pages": ["BreadcrumbList", "CreativeWork", "DigitalDocument"],
+    "Resources Landing": ["BreadcrumbList", "CollectionPage"],
+    "Resource Pages": ["BreadcrumbList"],
+    "Careers": ["BreadcrumbList", "JobPosting"],
+    "Privacy Policy": ["BreadcrumbList"],
+    "404 / Thank You Page": ["BreadcrumbList"],
+    "All Pages (Conditional)": ["VideoObject", "FAQPage"]
+  }
+}

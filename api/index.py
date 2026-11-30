@@ -1,3 +1,4 @@
+import os
 import io
 import re
 import csv
@@ -1075,6 +1076,28 @@ def api_full_checklist_audit():
     action = data.get("action", "audit")
     url = data.get("url", "").strip()
 
+    # Load editable rules from checklist_rules.json
+    rules_path = os.path.join(os.path.dirname(__file__), "..", "checklist_rules.json")
+    cfg = {}
+    if os.path.exists(rules_path):
+        try:
+            with open(rules_path, "r", encoding="utf-8") as rf:
+                cfg = json.load(rf)
+        except Exception:
+            cfg = {}
+
+    title_min = int(cfg.get("title_min_length", 50))
+    title_max = int(cfg.get("title_max_length", 75))
+    desc_min = int(cfg.get("description_min_length", 120))
+    desc_max = int(cfg.get("description_max_length", 165))
+    valid_langs = {x.lower() for x in cfg.get("allowed_html_langs", ["en", "en-us", "en-au", "en-in"])}
+    allowed_img_exts = {f".{x.lower().lstrip('.')}" for x in cfg.get("allowed_image_formats", ["webp", "svg", "gif"])}
+    max_eager = int(cfg.get("max_eager_images", 2))
+    og_required = cfg.get("required_og_tags", ["og:title", "og:locale", "og:url", "og:type", "og:description", "og:image", "og:logo"])
+    tw_required = cfg.get("required_twitter_tags", ["twitter:card", "twitter:site", "twitter:title", "twitter:description", "twitter:image", "twitter:image:alt"])
+    req_sizes = set(cfg.get("required_apple_touch_icon_sizes", ["57x57", "72x72", "76x76", "114x114", "120x120", "144x144", "152x152", "180x180"]))
+    schema_rules = cfg.get("schema_rules_by_page_type", {})
+
     if not url:
         return jsonify({"error": "URL is required"}), 400
     if not url.startswith("http://") and not url.startswith("https://"):
@@ -1272,7 +1295,7 @@ def api_full_checklist_audit():
               f"{len(tw_found)}/{len(tw_required)} | {tw_data_str}",
               f"Missing: {', '.join(tw_missing)}" if tw_missing else "All 6 required Twitter tags present")
 
-    # Schemas (JSON-LD)
+    # Schemas (JSON-LD) + 17-Type Page Rule Validation
     schema_scripts = soup.find_all("script", type="application/ld+json")
     schema_types = []
     for sc in schema_scripts:
@@ -1286,9 +1309,39 @@ def api_full_checklist_audit():
                         schema_types.append(str(item["@type"]))
         except Exception:
             pass
-    add_check("Social & Schema", "JSON-LD Schemas", "PASS" if schema_types else "WARN",
-              ", ".join(schema_types) if schema_types else "None detected",
-              "Verify Organization, WebSite, Service, BreadcrumbList, Article schemas")
+
+    path_l = parsed.path.lower().strip("/")
+    if not path_l or path_l in {"index.php", "index.html"}:
+        page_type = "Home"
+    elif "about" in path_l or "contact" in path_l:
+        page_type = "About Us / Contact Us"
+    elif "pricing" in path_l or "process" in path_l or "delivery" in path_l or "team" in path_l:
+        page_type = "Pricing / Process / Delivery / Team"
+    elif "career" in path_l or "job" in path_l:
+        page_type = "Careers"
+    elif "privacy" in path_l:
+        page_type = "Privacy Policy"
+    elif "404" in path_l or "thank" in path_l:
+        page_type = "404 / Thank You Page"
+    elif "blog" in path_l:
+        page_type = "Blog Landing" if path_l.rstrip("/") in {"blog", "blogs"} else "Blog Posts"
+    elif "case-stud" in path_l or "portfolio" in path_l:
+        page_type = "Case Study / Portfolio Landing" if path_l.count("/") == 0 else "Case Study / Portfolio Pages"
+    elif "infographic" in path_l:
+        page_type = "Infographics Landing" if path_l.count("/") == 0 else "Infographics Pages"
+    elif "resource" in path_l:
+        page_type = "Resources Landing" if path_l.count("/") == 0 else "Resource Pages"
+    elif "service" in path_l:
+        page_type = "Services Landing" if path_l.rstrip("/") in {"services", "service"} else "Service Pages"
+    else:
+        page_type = "Service Pages"
+
+    expected_schemas = schema_rules.get(page_type, ["BreadcrumbList"])
+    missing_schemas = [s for s in expected_schemas if s not in schema_types]
+    add_check("Social & Schema", f"JSON-LD Schemas ({page_type})",
+              "PASS" if (schema_types and not missing_schemas) else ("WARN" if schema_types else "FAIL"),
+              f"Detected: {', '.join(schema_types) or 'None'} | Expected: {', '.join(expected_schemas)}",
+              f"Missing expected: {', '.join(missing_schemas)}. Note: Use VideoObject/FAQPage only if video/FAQ present." if missing_schemas else "All expected schemas present! (Use VideoObject/FAQPage only if video/FAQ present)")
 
     # Google Tag Manager
     gtm_match = re.findall(r"GTM-[A-Z0-9]+", raw_html)
