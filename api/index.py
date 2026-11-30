@@ -1111,16 +1111,20 @@ def api_full_checklist_audit():
             c.font = header_font
             c.border = border
 
-        # Sheet 3: Detailed Checklist (All Pages)
-        ws_det = wb.create_sheet("Detailed Checklist")
-        det_cols = ["URL", "Category", "Particular", "Status", "Detected Value", "Remark"]
-        for c_idx, text in enumerate(det_cols, 1):
-            c = ws_det.cell(row=1, column=c_idx, value=text)
-            c.fill = header_fill
-            c.font = header_font
-            c.border = border
+        existing_titles = {ws_sum.title, ws_data.title}
 
-        det_row = 2
+        def _make_safe_sheet_name(raw_url, page_idx):
+            p = urlparse(raw_url).path.strip("/")
+            slug = "Home" if not p else p.rsplit("/", 1)[-1]
+            slug = re.sub(r"[\\/*?:\[\].]", "-", slug).strip("-") or f"Page{page_idx}"
+            prefix = f"{page_idx}_"
+            candidate = (prefix + slug)[:31]
+            while candidate in existing_titles:
+                candidate = (prefix + slug)[:28] + f"_{page_idx}"
+            existing_titles.add(candidate)
+            return candidate
+
+        page_sheets = []
         for idx, res in enumerate(batch_results, 1):
             u = res.get("url", "")
             sm = res.get("summary", {})
@@ -1148,17 +1152,32 @@ def api_full_checklist_audit():
                 c.border = border
                 c.alignment = wrap_align
 
-            for chk in res.get("checks", []):
-                d_vals = [u, chk.get("category", ""), chk.get("particular", ""), chk.get("status", ""), chk.get("value", ""), chk.get("remark", "")]
-                for c_idx, v in enumerate(d_vals, 1):
-                    c = ws_det.cell(row=det_row, column=c_idx, value=v)
+            # Individual sheet tab for this URL
+            sheet_name = _make_safe_sheet_name(u, idx)
+            ws_page = wb.create_sheet(sheet_name)
+            page_sheets.append(ws_page)
+
+            ws_page.cell(row=1, column=1, value="Audited URL:").font = Font(name="Arial", bold=True, size=11)
+            ws_page.cell(row=1, column=2, value=u).font = Font(name="Arial", bold=True, color="155FA6", size=11)
+
+            page_cols = ["Sr. #", "Category", "Particular", "Status", "Detected Value", "Remark"]
+            for c_idx, text in enumerate(page_cols, 1):
+                c = ws_page.cell(row=2, column=c_idx, value=text)
+                c.fill = header_fill
+                c.font = header_font
+                c.border = border
+
+            for r_offset, chk in enumerate(res.get("checks", []), 1):
+                row_num = r_offset + 2
+                p_vals = [r_offset, chk.get("category", ""), chk.get("particular", ""), chk.get("status", ""), chk.get("value", ""), chk.get("remark", "")]
+                for c_idx, v in enumerate(p_vals, 1):
+                    c = ws_page.cell(row=row_num, column=c_idx, value=v)
                     c.border = border
                     c.alignment = wrap_align
                     if c_idx == 4:
                         c.fill = pass_fill if v == "PASS" else (warn_fill if v == "WARN" else fail_fill)
-                det_row += 1
 
-        for ws in [ws_sum, ws_data, ws_det]:
+        for ws in [ws_sum, ws_data] + page_sheets:
             for col in ws.columns:
                 max_len = max(len(str(cell.value or "")) for cell in col)
                 ws.column_dimensions[get_column_letter(col[0].column)].width = min(max_len + 4, 55)
