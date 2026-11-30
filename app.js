@@ -705,59 +705,6 @@ document.getElementById("video-fetch-btn")?.addEventListener("click", async () =
 let currentChecklistChecks = [];
 let currentChecklistUrl = "";
 
-const DEFAULT_RULES = {
-    title_min: 50,
-    title_max: 75,
-    desc_min: 120,
-    desc_max: 165,
-    valid_langs: "en, en-us, en-au, en-in",
-    allowed_img_formats: "webp, svg, gif",
-    max_eager: 2,
-    og_tags: "og:title, og:locale, og:url, og:type, og:description, og:image, og:logo",
-    twitter_tags: "twitter:card, twitter:site, twitter:title, twitter:description, twitter:image, twitter:image:alt"
-};
-
-function getChecklistRules() {
-    return {
-        title_min: parseInt(document.getElementById("rule-title-min")?.value || DEFAULT_RULES.title_min, 10),
-        title_max: parseInt(document.getElementById("rule-title-max")?.value || DEFAULT_RULES.title_max, 10),
-        desc_min: parseInt(document.getElementById("rule-desc-min")?.value || DEFAULT_RULES.desc_min, 10),
-        desc_max: parseInt(document.getElementById("rule-desc-max")?.value || DEFAULT_RULES.desc_max, 10),
-        valid_langs: document.getElementById("rule-valid-langs")?.value || DEFAULT_RULES.valid_langs,
-        allowed_img_formats: document.getElementById("rule-img-formats")?.value || DEFAULT_RULES.allowed_img_formats,
-        max_eager: parseInt(document.getElementById("rule-max-eager")?.value || DEFAULT_RULES.max_eager, 10),
-        og_tags: document.getElementById("rule-og-tags")?.value || DEFAULT_RULES.og_tags,
-        twitter_tags: document.getElementById("rule-tw-tags")?.value || DEFAULT_RULES.twitter_tags
-    };
-}
-
-function applyChecklistRulesToUI(r) {
-    if (document.getElementById("rule-title-min")) document.getElementById("rule-title-min").value = r.title_min;
-    if (document.getElementById("rule-title-max")) document.getElementById("rule-title-max").value = r.title_max;
-    if (document.getElementById("rule-desc-min")) document.getElementById("rule-desc-min").value = r.desc_min;
-    if (document.getElementById("rule-desc-max")) document.getElementById("rule-desc-max").value = r.desc_max;
-    if (document.getElementById("rule-valid-langs")) document.getElementById("rule-valid-langs").value = r.valid_langs;
-    if (document.getElementById("rule-img-formats")) document.getElementById("rule-img-formats").value = r.allowed_img_formats;
-    if (document.getElementById("rule-max-eager")) document.getElementById("rule-max-eager").value = r.max_eager;
-    if (document.getElementById("rule-og-tags")) document.getElementById("rule-og-tags").value = r.og_tags;
-    if (document.getElementById("rule-tw-tags")) document.getElementById("rule-tw-tags").value = r.twitter_tags;
-}
-
-// Load saved rules from localStorage
-try {
-    const saved = localStorage.getItem("seo_checklist_rules");
-    if (saved) applyChecklistRulesToUI({ ...DEFAULT_RULES, ...JSON.parse(saved) });
-} catch (e) {}
-
-document.getElementById("checklist-rules-toggle")?.addEventListener("click", () => {
-    document.getElementById("checklist-rules-panel")?.classList.toggle("hidden");
-});
-
-document.getElementById("checklist-rules-reset")?.addEventListener("click", () => {
-    applyChecklistRulesToUI(DEFAULT_RULES);
-    localStorage.removeItem("seo_checklist_rules");
-});
-
 function renderChecklistTable(filter = "ALL") {
     const tbody = document.getElementById("checklist-table-body");
     if (!tbody) return;
@@ -786,9 +733,6 @@ document.getElementById("checklist-run-btn")?.addEventListener("click", async ()
     const url = document.getElementById("checklist-url-input").value.trim();
     if (!url) return alert("Please enter a website URL to audit.");
 
-    const rules = getChecklistRules();
-    try { localStorage.setItem("seo_checklist_rules", JSON.stringify(rules)); } catch (e) {}
-
     currentChecklistUrl = url;
     const btn = document.getElementById("checklist-run-btn");
     btn.disabled = true;
@@ -799,7 +743,7 @@ document.getElementById("checklist-run-btn")?.addEventListener("click", async ()
         const resp = await fetch(`${API_BASE}/api/full-checklist-audit`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "audit", url, rules })
+            body: JSON.stringify({ action: "audit", url })
         });
         if (!resp.ok) throw new Error(await resp.text());
         const data = await resp.json();

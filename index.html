@@ -486,60 +486,8 @@
                 <div class="meta-label">Website URL to Audit</div>
                 <div class="input-row">
                     <input type="text" id="checklist-url-input" placeholder="https://www.teslamechanicaldesigns.com" style="flex: 1;" />
-                    <button id="checklist-rules-toggle" class="btn secondary">⚙️ Customize Rules</button>
                     <button id="checklist-run-btn" class="btn primary">✅ Run Full Checklist</button>
                 </div>
-
-                <!-- Collapsible Customize Rules Panel -->
-                <div id="checklist-rules-panel" class="hidden" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-color);">
-                    <div class="meta-label" style="margin-bottom: 12px;">
-                        <span>Checklist Rules Configuration (Saved Automatically)</span>
-                        <button id="checklist-rules-reset" class="btn secondary" style="padding: 4px 10px; font-size: 11px;">Reset Defaults</button>
-                    </div>
-                    <div class="input-row">
-                        <div class="input-col">
-                            <div class="meta-label">Title Min Chars</div>
-                            <input type="number" id="rule-title-min" value="50" />
-                        </div>
-                        <div class="input-col">
-                            <div class="meta-label">Title Max Chars</div>
-                            <input type="number" id="rule-title-max" value="75" />
-                        </div>
-                        <div class="input-col">
-                            <div class="meta-label">Desc Min Chars</div>
-                            <input type="number" id="rule-desc-min" value="120" />
-                        </div>
-                        <div class="input-col">
-                            <div class="meta-label">Desc Max Chars</div>
-                            <input type="number" id="rule-desc-max" value="165" />
-                        </div>
-                    </div>
-                    <div class="input-row">
-                        <div class="input-col">
-                            <div class="meta-label">Allowed &lt;html lang&gt;</div>
-                            <input type="text" id="rule-valid-langs" value="en, en-us, en-au, en-in" />
-                        </div>
-                        <div class="input-col">
-                            <div class="meta-label">Allowed Image Formats</div>
-                            <input type="text" id="rule-img-formats" value="webp, svg, gif" />
-                        </div>
-                        <div class="input-col">
-                            <div class="meta-label">Max Eager Images</div>
-                            <input type="number" id="rule-max-eager" value="2" />
-                        </div>
-                    </div>
-                    <div class="input-row" style="margin-bottom: 0;">
-                        <div class="input-col">
-                            <div class="meta-label">Required OG Tags (comma-separated)</div>
-                            <input type="text" id="rule-og-tags" value="og:title, og:locale, og:url, og:type, og:description, og:image, og:logo" />
-                        </div>
-                        <div class="input-col">
-                            <div class="meta-label">Required Twitter Tags (comma-separated)</div>
-                            <input type="text" id="rule-tw-tags" value="twitter:card, twitter:site, twitter:title, twitter:description, twitter:image, twitter:image:alt" />
-                        </div>
-                    </div>
-                </div>
-
                 <div id="checklist-status" class="status-text hidden"></div>
             </div>
 
