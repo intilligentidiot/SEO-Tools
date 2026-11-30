@@ -1444,6 +1444,84 @@ def api_full_checklist_audit():
     miss_dim = len(miss_dim_imgs)
     miss_a_title = len(miss_a_list)
 
+    # --- 5. ACCESSIBILITY, INTERNAL LINKING, LLM.TXT & CONTENT ---
+    # aria-label check on buttons & icon-only links
+    buttons = soup.find_all("button")
+    btns_missing_aria = [b.get_text(strip=True) or "[icon-button]" for b in buttons if not (b.get("aria-label") or b.get("aria-labelledby") or b.get_text(strip=True))]
+    icon_links_missing_aria = [a.get("href", "") for a in anchors if not a.get_text(strip=True) and not (a.get("aria-label") or a.get("aria-labelledby") or a.get("title"))]
+    aria_issues = len(btns_missing_aria) + len(icon_links_missing_aria)
+    add_check("Accessibility & AI", "aria-label Attributes",
+              "PASS" if aria_issues == 0 else "WARN",
+              f"Buttons checked: {len(buttons)} | Missing aria-label on icon/empty elements: {aria_issues}",
+              "Add aria-label to icon-only buttons and links for accessibility" if aria_issues else "All interactive elements have accessible labels")
+
+    # Internal Linking check
+    internal_links = []
+    external_links = []
+    for a in anchors:
+        href = a.get("href", "").strip()
+        if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            continue
+        abs_h = urljoin(url, href)
+        if root_domain in urlparse(abs_h).netloc:
+            internal_links.append(abs_h)
+        else:
+            external_links.append(abs_h)
+    add_check("Content & Media", "Internal Linking",
+              "PASS" if len(internal_links) >= 3 else "WARN",
+              f"Internal: {len(set(internal_links))} unique ({len(internal_links)} total) | External: {len(set(external_links))}",
+              "Ensure strong two-way internal linking between related pages" if len(internal_links) < 3 else "Good internal link presence; verify two-way linking across key pages")
+
+    # llms.txt / llm.txt check
+    llm_found = None
+    for llm_path in ["/llms.txt", "/llm.txt"]:
+        try:
+            r_llm = requests.get(f"{base_origin}{llm_path}", headers=HEADERS, timeout=4)
+            if r_llm.status_code == 200 and len(r_llm.text.strip()) > 10:
+                llm_found = f"{llm_path} (200 OK, {len(r_llm.text)} chars)"
+                break
+        except Exception:
+            pass
+    add_check("Accessibility & AI", "llms.txt / llm.txt",
+              "PASS" if llm_found else "WARN",
+              llm_found or "Not found (404)",
+              "llms.txt helps AI crawlers (ChatGPT, Perplexity, Gemini) understand your site" if not llm_found else "llms.txt is properly configured")
+
+    # Content Word Count check
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+    visible_text = " ".join(soup.get_text(separator=" ").split())
+    word_count = len(visible_text.split())
+    add_check("Content & Quality", "Page Content & Word Count",
+              "PASS" if word_count >= 300 else "WARN",
+              f"{word_count} words extracted",
+              "Thin content (<300 words); consider adding more descriptive copy" if word_count < 300 else "Good content depth (>=300 words)")
+
+    # Grammar & Spelling check (LanguageTool Free Public API on first 1500 chars)
+    grammar_issues = []
+    try:
+        sample_text = visible_text[:1500]
+        if len(sample_text) > 30:
+            lt_resp = requests.post(
+                "https://api.languagetool.org/v2/check",
+                data={"text": sample_text, "language": "en-US"},
+                timeout=4
+            )
+            if lt_resp.status_code == 200:
+                matches = lt_resp.json().get("matches", [])
+                for m in matches[:8]:
+                    ctx = m.get("context", {}).get("text", "")
+                    msg = m.get("shortMessage") or m.get("message", "Issue")
+                    grammar_issues.append(f"{msg} ('{ctx.strip()[:45]}')")
+                add_check("Content & Quality", "Grammar & Spelling Check",
+                          "PASS" if not grammar_issues else "WARN",
+                          f"{len(matches)} issue(s) in sample | {'; '.join(grammar_issues[:4]) or 'No issues found'}",
+                          "Review flagged spelling/grammar items" if grammar_issues else "No grammar or spelling mistakes detected in page sample")
+            else:
+                add_check("Content & Quality", "Grammar & Spelling Check", "WARN", "API rate-limited", "Could not run LanguageTool check right now")
+    except Exception:
+        add_check("Content & Quality", "Grammar & Spelling Check", "WARN", "Skipped (timeout)", "Grammar API timed out; check manually")
+
     passed = sum(1 for c in checks if c["status"] == "PASS")
     warned = sum(1 for c in checks if c["status"] == "WARN")
     failed = sum(1 for c in checks if c["status"] == "FAIL")
