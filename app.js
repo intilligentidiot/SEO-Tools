@@ -704,6 +704,33 @@ document.getElementById("video-fetch-btn")?.addEventListener("click", async () =
 // ========================================================
 let currentChecklistChecks = [];
 let currentChecklistUrl = "";
+let checklistBatchResults = [];
+
+function parseChecklistUrls(raw) {
+    if (!raw) return [];
+    // Extract http/https URLs even if pasted from visual tree (├──, └──, etc.)
+    const matches = raw.match(/https?:\/\/[^\s,|"'<>]+/gi);
+    if (matches && matches.length > 0) {
+        return Array.from(new Set(matches.map(u => u.trim()))).slice(0, 30);
+    }
+    // Fallback: line/space/comma split cleaning tree chars
+    const lines = raw
+        .replace(/[├└│─🌐]/g, " ")
+        .split(/[\n,\s]+/)
+        .map(s => s.trim())
+        .filter(s => s.length > 3 && s.includes("."));
+    return Array.from(new Set(lines)).slice(0, 30);
+}
+
+const checklistInputEl = document.getElementById("checklist-url-input");
+const checklistCountEl = document.getElementById("checklist-url-count");
+
+if (checklistInputEl && checklistCountEl) {
+    checklistInputEl.addEventListener("input", () => {
+        const urls = parseChecklistUrls(checklistInputEl.value);
+        checklistCountEl.textContent = `${urls.length} URL${urls.length === 1 ? "" : "s"}`;
+    });
+}
 
 function renderChecklistTable(filter = "ALL") {
     const tbody = document.getElementById("checklist-table-body");
@@ -729,59 +756,132 @@ function renderChecklistTable(filter = "ALL") {
     });
 }
 
-document.getElementById("checklist-run-btn")?.addEventListener("click", async () => {
-    const url = document.getElementById("checklist-url-input").value.trim();
-    if (!url) return alert("Please enter a website URL to audit.");
+function displayChecklistResult(data) {
+    if (!data) return;
+    currentChecklistUrl = data.url;
+    currentChecklistChecks = data.checks || [];
 
-    currentChecklistUrl = url;
+    const scoreEl = document.getElementById("checklist-score");
+    scoreEl.textContent = `${data.score}%`;
+    scoreEl.className = `stat-value ${data.score >= 80 ? 'ok' : data.score >= 50 ? 'warn' : 'bad'}`;
+
+    document.getElementById("checklist-passed").textContent = data.summary.passed;
+    document.getElementById("checklist-warned").textContent = data.summary.warned;
+    document.getElementById("checklist-failed").textContent = data.summary.failed;
+
+    const psLink = document.getElementById("checklist-pagespeed-link");
+    if (psLink) {
+        psLink.href = `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(data.url)}`;
+    }
+
+    // Reset filter visual to All
+    document.querySelectorAll(".checklist-filter-btn").forEach(b => {
+        const isAll = b.getAttribute("data-filter") === "ALL";
+        b.style.borderColor = isAll ? "var(--brand-cobalt)" : "var(--border-color)";
+        b.style.color = isAll ? "var(--brand-cobalt)" : "var(--text-navy)";
+    });
+
+    renderChecklistTable("ALL");
+
+    const treeCard = document.getElementById("checklist-link-tree-card");
+    const treeEl = document.getElementById("checklist-link-tree");
+    const intLinks = data.internal_links || [];
+    if (treeCard && treeEl && intLinks.length > 0) {
+        let html = `<div style="font-weight:700; color:var(--brand-cobalt); margin-bottom:6px;">🌐 ${escapeHtml(data.url)} (${intLinks.length} unique body internal links, excl. header/footer)</div>`;
+        html += `<div style="border-left: 2px solid var(--border-color); margin-left: 8px; padding-left: 14px;">`;
+        intLinks.forEach((lnk, i) => {
+            const branch = i === intLinks.length - 1 ? "└──" : "├──";
+            html += `<div><span style="color:var(--text-dim);">${branch}</span> <a href="${lnk}" target="_blank" style="color:var(--text-navy); text-decoration:none;">${escapeHtml(lnk)}</a></div>`;
+        });
+        html += `</div>`;
+        treeEl.innerHTML = html;
+        treeCard.classList.remove("hidden");
+    } else if (treeCard) {
+        treeCard.classList.add("hidden");
+    }
+}
+
+document.getElementById("checklist-page-select")?.addEventListener("change", (e) => {
+    const idx = parseInt(e.target.value, 10);
+    if (!isNaN(idx) && checklistBatchResults[idx]) {
+        displayChecklistResult(checklistBatchResults[idx]);
+    }
+});
+
+document.getElementById("checklist-clear-btn")?.addEventListener("click", () => {
+    if (checklistInputEl) checklistInputEl.value = "";
+    if (checklistCountEl) checklistCountEl.textContent = "0 URLs";
+    document.getElementById("checklist-results-container").classList.add("hidden");
+    hideStatus("checklist-status");
+    checklistBatchResults = [];
+    currentChecklistChecks = [];
+    currentChecklistUrl = "";
+});
+
+document.getElementById("checklist-run-btn")?.addEventListener("click", async () => {
+    const raw = document.getElementById("checklist-url-input").value;
+    const urls = parseChecklistUrls(raw);
+    if (urls.length === 0) return alert("Please enter at least one valid website URL.");
+
     const btn = document.getElementById("checklist-run-btn");
     btn.disabled = true;
-    showStatus("checklist-status", "Running 24+ site-level & <head> checks... Please wait.", true);
     document.getElementById("checklist-results-container").classList.add("hidden");
+    checklistBatchResults = [];
+    const domainSiteCache = {};
 
     try {
-        const resp = await fetch(`${API_BASE}/api/full-checklist-audit`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "audit", url })
-        });
-        if (!resp.ok) throw new Error(await resp.text());
-        const data = await resp.json();
+        for (let i = 0; i < urls.length; i++) {
+            const targetUrl = urls[i];
+            showStatus("checklist-status", `Auditing (${i + 1}/${urls.length}): ${targetUrl}...`, true);
 
-        currentChecklistChecks = data.checks || [];
-        const scoreEl = document.getElementById("checklist-score");
-        scoreEl.textContent = `${data.score}%`;
-        scoreEl.className = `stat-value ${data.score >= 80 ? 'ok' : data.score >= 50 ? 'warn' : 'bad'}`;
+            let hostKey = targetUrl;
+            try {
+                hostKey = new URL(targetUrl.startsWith("http") ? targetUrl : "https://" + targetUrl).hostname.replace(/^www\./, "");
+            } catch (e) {}
 
-        document.getElementById("checklist-passed").textContent = data.summary.passed;
-        document.getElementById("checklist-warned").textContent = data.summary.warned;
-        document.getElementById("checklist-failed").textContent = data.summary.failed;
-
-        const psLink = document.getElementById("checklist-pagespeed-link");
-        if (psLink) {
-            psLink.href = `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(data.url)}`;
-        }
-
-        renderChecklistTable("ALL");
-
-        const treeCard = document.getElementById("checklist-link-tree-card");
-        const treeEl = document.getElementById("checklist-link-tree");
-        const intLinks = data.internal_links || [];
-        if (treeCard && treeEl && intLinks.length > 0) {
-            let html = `<div style="font-weight:700; color:var(--brand-cobalt); margin-bottom:6px;">🌐 ${escapeHtml(data.url)} (${intLinks.length} unique internal links)</div>`;
-            html += `<div style="border-left: 2px solid var(--border-color); margin-left: 8px; padding-left: 14px;">`;
-            intLinks.forEach((lnk, i) => {
-                const branch = i === intLinks.length - 1 ? "└──" : "├──";
-                html += `<div><span style="color:var(--text-dim);">${branch}</span> <a href="${lnk}" target="_blank" style="color:var(--text-navy); text-decoration:none;">${escapeHtml(lnk)}</a></div>`;
+            const resp = await fetch(`${API_BASE}/api/full-checklist-audit`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    action: "audit",
+                    url: targetUrl,
+                    cached_site_checks: domainSiteCache[hostKey] || null
+                })
             });
-            html += `</div>`;
-            treeEl.innerHTML = html;
-            treeCard.classList.remove("hidden");
-        } else if (treeCard) {
-            treeCard.classList.add("hidden");
+
+            if (!resp.ok) {
+                const errText = await resp.text();
+                throw new Error(`Failed on ${targetUrl}: ${errText}`);
+            }
+
+            const data = await resp.json();
+            if (data.site_checks_cache && !domainSiteCache[hostKey]) {
+                domainSiteCache[hostKey] = data.site_checks_cache;
+            }
+            checklistBatchResults.push(data);
         }
 
-        document.getElementById("checklist-results-container").classList.remove("hidden");
+        const selWrap = document.getElementById("checklist-page-selector-wrap");
+        const selEl = document.getElementById("checklist-page-select");
+        if (selWrap && selEl) {
+            if (checklistBatchResults.length > 1) {
+                selEl.innerHTML = "";
+                checklistBatchResults.forEach((res, idx) => {
+                    const opt = document.createElement("option");
+                    opt.value = idx;
+                    opt.textContent = `[${res.score}%] ${res.url} (${res.summary.passed} Pass / ${res.summary.warned} Warn / ${res.summary.failed} Fail)`;
+                    selEl.appendChild(opt);
+                });
+                selWrap.classList.remove("hidden");
+            } else {
+                selWrap.classList.add("hidden");
+            }
+        }
+
+        if (checklistBatchResults.length > 0) {
+            displayChecklistResult(checklistBatchResults[0]);
+            document.getElementById("checklist-results-container").classList.remove("hidden");
+        }
         hideStatus("checklist-status");
     } catch (err) {
         showStatus("checklist-status", `Error: ${err.message}`);
@@ -803,7 +903,7 @@ document.querySelectorAll(".checklist-filter-btn").forEach(btn => {
 });
 
 document.getElementById("checklist-export-btn")?.addEventListener("click", async () => {
-    if (!currentChecklistUrl) return alert("Please run the checklist first.");
+    if (checklistBatchResults.length === 0) return alert("Please run the checklist first.");
     const btn = document.getElementById("checklist-export-btn");
     btn.disabled = true;
     btn.textContent = "Generating Excel...";
@@ -812,7 +912,7 @@ document.getElementById("checklist-export-btn")?.addEventListener("click", async
         const resp = await fetch(`${API_BASE}/api/full-checklist-audit`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "export_excel", url: currentChecklistUrl })
+            body: JSON.stringify({ action: "export_batch_excel", results: checklistBatchResults })
         });
         if (!resp.ok) throw new Error("Export failed");
         const blob = await resp.blob();

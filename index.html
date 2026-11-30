@@ -483,15 +483,24 @@
             </div>
 
             <div class="card">
-                <div class="meta-label">Website URL to Audit</div>
-                <div class="input-row">
-                    <input type="text" id="checklist-url-input" placeholder="https://www.teslamechanicaldesigns.com" style="flex: 1;" />
+                <div class="meta-label">
+                    <span>Website URL(s) to Audit (1 or up to 30 URLs — automatically cleans tree/spaces)</span>
+                    <span id="checklist-url-count">0 URLs</span>
+                </div>
+                <textarea id="checklist-url-input" style="height: 110px;" placeholder="https://www.teslamechanicaldesigns.com/&#10;https://www.teslamechanicaldesigns.com/3d-modeling-services.php"></textarea>
+                <div class="button-group">
                     <button id="checklist-run-btn" class="btn primary">✅ Run Full Checklist</button>
+                    <button id="checklist-clear-btn" class="btn secondary">Clear</button>
                 </div>
                 <div id="checklist-status" class="status-text hidden"></div>
             </div>
 
             <div id="checklist-results-container" class="hidden">
+                <div id="checklist-page-selector-wrap" class="card hidden" style="padding: 14px 20px; margin-bottom: 18px;">
+                    <div class="meta-label" style="margin-bottom: 6px;">Select Audited Page to Inspect</div>
+                    <select id="checklist-page-select"></select>
+                </div>
+
                 <div class="stat-grid">
                     <div class="stat-card">
                         <div class="stat-label">Checklist Score</div>

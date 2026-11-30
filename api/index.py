@@ -1074,7 +1074,107 @@ def api_video_downloader():
 def api_full_checklist_audit():
     data = request.get_json(silent=True) or {}
     action = data.get("action", "audit")
+
+    if action == "export_batch_excel":
+        batch_results = data.get("results", [])
+        if not batch_results:
+            return jsonify({"error": "No results to export"}), 400
+
+        wb = openpyxl.Workbook()
+        header_fill = PatternFill(start_color="223043", end_color="223043", fill_type="solid")
+        header_font = Font(name="Arial", bold=True, color="FFFFFF", size=11)
+        pass_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+        warn_fill = PatternFill(start_color="FFEB9C", end_color="FFEB9C", fill_type="solid")
+        fail_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+        border = Border(left=Side(style='thin', color="CCCCCC"),
+                        right=Side(style='thin', color="CCCCCC"),
+                        top=Side(style='thin', color="CCCCCC"),
+                        bottom=Side(style='thin', color="CCCCCC"))
+        wrap_align = Alignment(vertical="top", wrap_text=True)
+
+        # Sheet 1: All Pages Summary
+        ws_sum = wb.active
+        ws_sum.title = "All Pages Summary"
+        sum_cols = ["Sr. #", "URL", "Score %", "Passed", "Warnings", "Failed", "Word Count", "Internal Links (Body)", "Missing Alt", "Missing WxH", "Missing Anchor Titles"]
+        for c_idx, text in enumerate(sum_cols, 1):
+            c = ws_sum.cell(row=1, column=col if False else c_idx, value=text)
+            c.fill = header_fill
+            c.font = header_font
+            c.border = border
+
+        # Sheet 2: Collected Site Data (All Pages)
+        ws_data = wb.create_sheet("Collected Site Data")
+        data_cols = ["URL", "Meta Title", "Title Len", "Meta Description", "Desc Len", "Keywords", "Canonical", "Hreflang", "Robots", "Schemas", "GTM IDs", "Theme Color", "H1 Tags", "H2 Tags"]
+        for c_idx, text in enumerate(data_cols, 1):
+            c = ws_data.cell(row=1, column=c_idx, value=text)
+            c.fill = header_fill
+            c.font = header_font
+            c.border = border
+
+        # Sheet 3: Detailed Checklist (All Pages)
+        ws_det = wb.create_sheet("Detailed Checklist")
+        det_cols = ["URL", "Category", "Particular", "Status", "Detected Value", "Remark"]
+        for c_idx, text in enumerate(det_cols, 1):
+            c = ws_det.cell(row=1, column=c_idx, value=text)
+            c.fill = header_fill
+            c.font = header_font
+            c.border = border
+
+        det_row = 2
+        for idx, res in enumerate(batch_results, 1):
+            u = res.get("url", "")
+            sm = res.get("summary", {})
+            cd = res.get("collected_data", {})
+            sum_vals = [
+                idx, u, f"{res.get('score', 0)}%",
+                sm.get("passed", 0), sm.get("warned", 0), sm.get("failed", 0),
+                cd.get("word_count", 0), cd.get("internal_links_count", 0),
+                cd.get("missing_alt", 0), cd.get("missing_dim", 0), cd.get("missing_anchor_titles", 0)
+            ]
+            for c_idx, v in enumerate(sum_vals, 1):
+                c = ws_sum.cell(row=idx + 1, column=c_idx, value=v)
+                c.border = border
+                c.alignment = wrap_align
+
+            data_vals = [
+                u, cd.get("title", ""), cd.get("title_length", 0),
+                cd.get("description", ""), cd.get("description_length", 0),
+                cd.get("keywords", ""), cd.get("canonical", ""), cd.get("hreflang", ""),
+                cd.get("robots", ""), cd.get("schemas", ""), cd.get("gtm_ids", ""),
+                cd.get("theme_color", ""), cd.get("h1s", ""), cd.get("h2s", "")
+            ]
+            for c_idx, v in enumerate(data_vals, 1):
+                c = ws_data.cell(row=idx + 1, column=c_idx, value=str(v))
+                c.border = border
+                c.alignment = wrap_align
+
+            for chk in res.get("checks", []):
+                d_vals = [u, chk.get("category", ""), chk.get("particular", ""), chk.get("status", ""), chk.get("value", ""), chk.get("remark", "")]
+                for c_idx, v in enumerate(d_vals, 1):
+                    c = ws_det.cell(row=det_row, column=c_idx, value=v)
+                    c.border = border
+                    c.alignment = wrap_align
+                    if c_idx == 4:
+                        c.fill = pass_fill if v == "PASS" else (warn_fill if v == "WARN" else fail_fill)
+                det_row += 1
+
+        for ws in [ws_sum, ws_data, ws_det]:
+            for col in ws.columns:
+                max_len = max(len(str(cell.value or "")) for cell in col)
+                ws.column_dimensions[get_column_letter(col[0].column)].width = min(max_len + 4, 55)
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return send_file(
+            buf,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name="full_seo_checklist_batch_report.xlsx"
+        )
+
     url = data.get("url", "").strip()
+    cached_site_checks = data.get("cached_site_checks")
 
     # Load editable rules from checklist_rules.json
     rules_path = os.path.join(os.path.dirname(__file__), "..", "checklist_rules.json")
@@ -1105,7 +1205,6 @@ def api_full_checklist_audit():
 
     parsed = urlparse(url)
     root_domain = parsed.netloc.replace("www.", "")
-    base_https_www = f"https://www.{root_domain}"
     base_origin = f"{parsed.scheme}://{parsed.netloc}"
 
     checks = []
@@ -1125,67 +1224,90 @@ def api_full_checklist_audit():
     except Exception as e:
         return jsonify({"error": f"Could not fetch URL: {str(e)}"}), 500
 
-    # --- 1. SITE-LEVEL CHECKS ---
-    # Domain Redirect Check
-    variants = [
-        f"http://{root_domain}",
-        f"https://{root_domain}",
-        f"http://www.{root_domain}",
-        f"https://www.{root_domain}"
-    ]
-    redirect_ok = True
-    redirect_notes = []
-    for v in variants:
-        try:
-            r_v = requests.head(v, headers=HEADERS, timeout=4, allow_redirects=True)
-            final_u = r_v.url.rstrip("/")
-            if not final_u.startswith("https://www."):
+    # --- 1. SITE-LEVEL CHECKS (reusable across batch pages on same domain) ---
+    site_checks_cache = []
+    if isinstance(cached_site_checks, list) and len(cached_site_checks) > 0:
+        for sc_item in cached_site_checks:
+            checks.append(sc_item)
+            site_checks_cache.append(sc_item)
+    else:
+        # Domain Redirect Check
+        variants = [
+            f"http://{root_domain}",
+            f"https://{root_domain}",
+            f"http://www.{root_domain}",
+            f"https://www.{root_domain}"
+        ]
+        redirect_ok = True
+        redirect_notes = []
+        for v in variants:
+            try:
+                r_v = requests.head(v, headers=HEADERS, timeout=4, allow_redirects=True)
+                final_u = r_v.url.rstrip("/")
+                if not final_u.startswith("https://www."):
+                    redirect_ok = False
+                redirect_notes.append(f"{v} -> {final_u}")
+            except Exception:
                 redirect_ok = False
-            redirect_notes.append(f"{v} -> {final_u}")
+                redirect_notes.append(f"{v} -> Error")
+        add_check(
+            "Site-Level", "Domain Redirect Check",
+            "PASS" if redirect_ok else "WARN",
+            " | ".join(redirect_notes[:2]) + "...",
+            "All variants should 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
+        )
+
+        # robots.txt
+        try:
+            r_rob = requests.get(f"{base_origin}/robots.txt", headers=HEADERS, timeout=5)
+            if r_rob.status_code == 200:
+                has_sm = "sitemap:" in r_rob.text.lower()
+                add_check("Site-Level", "robots.txt", "PASS" if has_sm else "WARN",
+                          "Found (200 OK)", "Sitemap declared in robots.txt" if has_sm else "robots.txt found, but Sitemap: line is missing")
+            else:
+                add_check("Site-Level", "robots.txt", "FAIL", f"HTTP {r_rob.status_code}", "robots.txt not found")
         except Exception:
-            redirect_ok = False
-            redirect_notes.append(f"{v} -> Error")
-    add_check(
-        "Site-Level", "Domain Redirect Check",
-        "PASS" if redirect_ok else "WARN",
-        " | ".join(redirect_notes[:2]) + "...",
-        "All variants should 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
-    )
+            add_check("Site-Level", "robots.txt", "FAIL", "Error", "Could not fetch robots.txt")
 
-    # robots.txt
-    try:
-        r_rob = requests.get(f"{base_origin}/robots.txt", headers=HEADERS, timeout=5)
-        if r_rob.status_code == 200:
-            has_sm = "sitemap:" in r_rob.text.lower()
-            add_check("Site-Level", "robots.txt", "PASS" if has_sm else "WARN",
-                      "Found (200 OK)", "Sitemap declared in robots.txt" if has_sm else "robots.txt found, but Sitemap: line is missing")
-        else:
-            add_check("Site-Level", "robots.txt", "FAIL", f"HTTP {r_rob.status_code}", "robots.txt not found")
-    except Exception:
-        add_check("Site-Level", "robots.txt", "FAIL", "Error", "Could not fetch robots.txt")
+        # sitemap.xml
+        try:
+            r_sm = requests.get(f"{base_origin}/sitemap.xml", headers=HEADERS, timeout=5)
+            if r_sm.status_code == 200 and ("<urlset" in r_sm.text or "<sitemapindex" in r_sm.text):
+                lastmods = re.findall(r"<lastmod>(.*?)</lastmod>", r_sm.text)
+                latest = lastmods[0] if lastmods else "No <lastmod> tag"
+                add_check("Site-Level", "sitemap.xml", "PASS" if lastmods else "WARN",
+                          f"Found | Latest: {latest}", "Verify timestamps (YYYY-MM-DDTHH:MM:SSZ) & update every 45 days")
+            else:
+                add_check("Site-Level", "sitemap.xml", "FAIL", f"HTTP {r_sm.status_code}", "sitemap.xml missing or invalid")
+        except Exception:
+            add_check("Site-Level", "sitemap.xml", "FAIL", "Error", "Could not fetch sitemap.xml")
 
-    # sitemap.xml
-    try:
-        r_sm = requests.get(f"{base_origin}/sitemap.xml", headers=HEADERS, timeout=5)
-        if r_sm.status_code == 200 and "<urlset" in r_sm.text or "<sitemapindex" in r_sm.text:
-            lastmods = re.findall(r"<lastmod>(.*?)</lastmod>", r_sm.text)
-            latest = lastmods[0] if lastmods else "No <lastmod> tag"
-            add_check("Site-Level", "sitemap.xml", "PASS" if lastmods else "WARN",
-                      f"Found | Latest: {latest}", "Verify timestamps (YYYY-MM-DDTHH:MM:SSZ) & update every 45 days")
-        else:
-            add_check("Site-Level", "sitemap.xml", "FAIL", f"HTTP {r_sm.status_code}", "sitemap.xml missing or invalid")
-    except Exception:
-        add_check("Site-Level", "sitemap.xml", "FAIL", "Error", "Could not fetch sitemap.xml")
+        # 404 Implementation
+        try:
+            r_404 = requests.get(f"{base_origin}/nonexistent-404-check-xyz", headers=HEADERS, timeout=5)
+            add_check("Site-Level", "404 Implementation",
+                      "PASS" if r_404.status_code == 404 else "FAIL",
+                      f"HTTP {r_404.status_code}",
+                      "Proper 404 status code returned" if r_404.status_code == 404 else "Soft-404 detected! Must return HTTP 404")
+        except Exception:
+            add_check("Site-Level", "404 Implementation", "WARN", "Error", "Could not test 404 page")
 
-    # 404 Implementation
-    try:
-        r_404 = requests.get(f"{base_origin}/nonexistent-404-check-xyz", headers=HEADERS, timeout=5)
-        add_check("Site-Level", "404 Implementation",
-                  "PASS" if r_404.status_code == 404 else "FAIL",
-                  f"HTTP {r_404.status_code}",
-                  "Proper 404 status code returned" if r_404.status_code == 404 else "Soft-404 detected! Must return HTTP 404")
-    except Exception:
-        add_check("Site-Level", "404 Implementation", "WARN", "Error", "Could not test 404 page")
+        # llms.txt / llm.txt check
+        llm_found = None
+        for llm_path in ["/llms.txt", "/llm.txt"]:
+            try:
+                r_llm = requests.get(f"{base_origin}{llm_path}", headers=HEADERS, timeout=4)
+                if r_llm.status_code == 200 and len(r_llm.text.strip()) > 10:
+                    llm_found = f"{llm_path} (200 OK, {len(r_llm.text)} chars)"
+                    break
+            except Exception:
+                pass
+        add_check("Accessibility & AI", "llms.txt / llm.txt",
+                  "PASS" if llm_found else "WARN",
+                  llm_found or "Not found (404)",
+                  "llms.txt helps AI crawlers (ChatGPT, Perplexity, Gemini) understand your site" if not llm_found else "llms.txt is properly configured")
+
+        site_checks_cache = list(checks)
 
     # --- 2. CRITICAL HTML & <HEAD> TAGS ---
     # Doctype
@@ -1395,35 +1517,44 @@ def api_full_checklist_audit():
               f"H1 ({len(h1s)}): {', '.join(h1s) or 'None'} | H2 ({len(h2s)})",
               f"Links inside headings: {', '.join(links_in_headings)}" if links_in_headings else ("Must have exactly 1 H1" if len(h1s) != 1 else "Clean heading structure (no links in headings)"))
 
-    # Images (4 separate checks with actual image URLs for manual verification)
-    imgs = soup.find_all("img")
+    # Build body-only soup (excluding <header>, <nav>, <footer>) so header/footer links & logos aren't counted
+    soup_body = BeautifulSoup(raw_html, "html.parser")
+    for chrome_tag in soup_body(["header", "nav", "footer", "script", "style", "noscript"]):
+        chrome_tag.decompose()
+
+    # Images (4 separate checks on main body content, excl. header/nav/footer)
+    imgs = soup_body.find_all("img")
     miss_alt_imgs = [i.get("src", "[no-src]") for i in imgs if not (i.get("alt") or "").strip()]
     miss_dim_imgs = [i.get("src", "[no-src]") for i in imgs if not i.get("width") or not i.get("height")]
     eager_imgs = [i.get("src", "[no-src]") for i in imgs if (i.get("loading") or "eager").lower() == "eager"]
-    bad_fmt_imgs = [i.get("src", "[no-src]") for i in imgs if urlparse(i.get("src", "")).path.lower().endswith((".png", ".jpg", ".jpeg"))]
+    bad_fmt_imgs = [
+        i.get("src", "[no-src]") for i in imgs
+        if urlparse(i.get("src", "")).path.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"))
+        and not any(urlparse(i.get("src", "")).path.lower().endswith(ext) for ext in allowed_img_exts)
+    ]
 
-    add_check("Content & Media", "Image Alts & Title",
+    add_check("Content & Media", "Image Alts & Title (Body)",
               "PASS" if len(miss_alt_imgs) == 0 else "FAIL",
-              f"{len(imgs) - len(miss_alt_imgs)}/{len(imgs)} have alt | Missing: {', '.join(miss_alt_imgs[:8]) or 'None'}",
-              "Every image must have a descriptive alt attribute")
+              f"{len(imgs) - len(miss_alt_imgs)}/{len(imgs)} have alt (excl. header/footer) | Missing: {', '.join(miss_alt_imgs[:8]) or 'None'}",
+              "Every body image must have a descriptive alt attribute")
 
     add_check("Content & Media", "Image Loading (lazy/eager)",
-              "PASS" if len(eager_imgs) <= 2 else "WARN",
-              f"Eager: {len(eager_imgs)} | Lazy: {len(imgs) - len(eager_imgs)} | Eager URLs: {', '.join(eager_imgs[:5]) or 'None'}",
-              "Use eager ONLY for above-the-fold images; rest must be loading='lazy'")
+              "PASS" if len(eager_imgs) <= max_eager else "WARN",
+              f"Eager: {len(eager_imgs)} (max {max_eager}) | Lazy: {len(imgs) - len(eager_imgs)} | Eager URLs: {', '.join(eager_imgs[:5]) or 'None'}",
+              f"Use eager ONLY for above-the-fold images (max {max_eager}); rest must be loading='lazy'")
 
     add_check("Content & Media", "Explicit Image Size (width/height)",
               "PASS" if len(miss_dim_imgs) == 0 else "FAIL",
-              f"{len(imgs) - len(miss_dim_imgs)}/{len(imgs)} have WxH | Missing: {', '.join(miss_dim_imgs[:8]) or 'None'}",
+              f"{len(imgs) - len(miss_dim_imgs)}/{len(imgs)} have WxH (excl. header/footer) | Missing: {', '.join(miss_dim_imgs[:8]) or 'None'}",
               "Every image must have explicit width and height for page speed (CLS)")
 
     add_check("Content & Media", "Image Format (WEBP/SVG/GIF only)",
               "PASS" if len(bad_fmt_imgs) == 0 else "FAIL",
-              f"PNG/JPG found: {len(bad_fmt_imgs)} | Files: {', '.join(bad_fmt_imgs[:8]) or 'All WebP/SVG/GIF'}",
-              "PNG and JPG are not permissible; convert to WEBP, SVG, or GIF")
+              f"Disallowed found: {len(bad_fmt_imgs)} | Files: {', '.join(bad_fmt_imgs[:8]) or 'All allowed formats'}",
+              f"Only {', '.join(sorted(allowed_img_exts))} are permissible")
 
-    # Anchors (separate check with actual failing anchor URLs & # / /# links)
-    anchors = soup.find_all("a", href=True)
+    # Anchors (on body content, excl. header/nav/footer)
+    anchors = soup_body.find_all("a", href=True)
     miss_a_list = []
     dup_a_list = []
     hash_a_list = []
@@ -1438,27 +1569,26 @@ def api_full_checklist_audit():
         elif a_title.lower() == a_text.lower():
             dup_a_list.append(f"{a_href[:45]} (title=='{a_text[:20]}')")
 
-    add_check("Content & Media", "Anchor Texts & Title Attribute",
+    add_check("Content & Media", "Anchor Texts & Title Attribute (Body)",
               "PASS" if (not miss_a_list and not dup_a_list and not hash_a_list) else "WARN",
-              f"Total: {len(anchors)} | Missing title ({len(miss_a_list)}): {', '.join(miss_a_list[:6]) or 'None'} | Duplicate ({len(dup_a_list)}): {', '.join(dup_a_list[:4]) or 'None'} | # Links ({len(hash_a_list)}): {', '.join(hash_a_list[:4]) or 'None'}",
-              "Every anchor must have a descriptive title != anchor text, and avoid empty # or /# links")
+              f"Body Links: {len(anchors)} | Missing title ({len(miss_a_list)}): {', '.join(miss_a_list[:6]) or 'None'} | Duplicate ({len(dup_a_list)}): {', '.join(dup_a_list[:4]) or 'None'} | # Links ({len(hash_a_list)}): {', '.join(hash_a_list[:4]) or 'None'}",
+              "Every anchor (excl. header/footer) must have a descriptive title != anchor text, and avoid empty # or /# links")
 
     miss_alt = len(miss_alt_imgs)
     miss_dim = len(miss_dim_imgs)
     miss_a_title = len(miss_a_list)
 
-    # --- 5. ACCESSIBILITY, INTERNAL LINKING, LLM.TXT & CONTENT ---
-    # aria-label check on buttons & icon-only links
-    buttons = soup.find_all("button")
+    # --- 5. ACCESSIBILITY, INTERNAL LINKING & CONTENT (EXCL. HEADER/FOOTER) ---
+    buttons = soup_body.find_all("button")
     btns_missing_aria = [b.get_text(strip=True) or "[icon-button]" for b in buttons if not (b.get("aria-label") or b.get("aria-labelledby") or b.get_text(strip=True))]
     icon_links_missing_aria = [a.get("href", "") for a in anchors if not a.get_text(strip=True) and not (a.get("aria-label") or a.get("aria-labelledby") or a.get("title"))]
     aria_issues = len(btns_missing_aria) + len(icon_links_missing_aria)
-    add_check("Accessibility & AI", "aria-label Attributes",
+    add_check("Accessibility & AI", "aria-label Attributes (Body)",
               "PASS" if aria_issues == 0 else "WARN",
-              f"Buttons checked: {len(buttons)} | Missing aria-label on icon/empty elements: {aria_issues}",
-              "Add aria-label to icon-only buttons and links for accessibility" if aria_issues else "All interactive elements have accessible labels")
+              f"Body buttons: {len(buttons)} | Missing aria-label on icon/empty elements: {aria_issues}",
+              "Add aria-label to icon-only buttons and links for accessibility" if aria_issues else "All body interactive elements have accessible labels")
 
-    # Internal Linking check
+    # Internal Linking check (Body only, excl. header/nav/footer)
     internal_links = []
     external_links = []
     for a in anchors:
@@ -1470,37 +1600,20 @@ def api_full_checklist_audit():
             internal_links.append(abs_h)
         else:
             external_links.append(abs_h)
-    add_check("Content & Media", "Internal Linking",
+    add_check("Content & Media", "Internal Linking (Body only)",
               "PASS" if len(internal_links) >= 3 else "WARN",
-              f"Internal: {len(set(internal_links))} unique ({len(internal_links)} total) | External: {len(set(external_links))}",
-              "Ensure strong two-way internal linking between related pages" if len(internal_links) < 3 else "Good internal link presence; verify two-way linking across key pages")
+              f"Body Internal: {len(set(internal_links))} unique ({len(internal_links)} total) | External: {len(set(external_links))} (excl. header/footer)",
+              "Ensure strong two-way internal linking in main page body" if len(internal_links) < 3 else "Good body internal link presence; verify two-way linking")
 
-    # llms.txt / llm.txt check
-    llm_found = None
-    for llm_path in ["/llms.txt", "/llm.txt"]:
-        try:
-            r_llm = requests.get(f"{base_origin}{llm_path}", headers=HEADERS, timeout=4)
-            if r_llm.status_code == 200 and len(r_llm.text.strip()) > 10:
-                llm_found = f"{llm_path} (200 OK, {len(r_llm.text)} chars)"
-                break
-        except Exception:
-            pass
-    add_check("Accessibility & AI", "llms.txt / llm.txt",
-              "PASS" if llm_found else "WARN",
-              llm_found or "Not found (404)",
-              "llms.txt helps AI crawlers (ChatGPT, Perplexity, Gemini) understand your site" if not llm_found else "llms.txt is properly configured")
-
-    # Content Word Count check
-    for tag in soup(["script", "style", "noscript"]):
-        tag.decompose()
-    visible_text = " ".join(soup.get_text(separator=" ").split())
+    # Content Word Count check (Body only, excl. header/nav/footer)
+    visible_text = " ".join(soup_body.get_text(separator=" ").split())
     word_count = len(visible_text.split())
-    add_check("Content & Quality", "Page Content & Word Count",
+    add_check("Content & Quality", "Page Content & Word Count (Body)",
               "PASS" if word_count >= 300 else "WARN",
-              f"{word_count} words extracted",
-              "Thin content (<300 words); consider adding more descriptive copy" if word_count < 300 else "Good content depth (>=300 words)")
+              f"{word_count} words extracted (excl. header/footer)",
+              "Thin content (<300 words); consider adding more descriptive copy" if word_count < 300 else "Good body content depth (>=300 words)")
 
-    # Grammar & Spelling check (LanguageTool Free Public API on first 1500 chars)
+    # Grammar & Spelling check (LanguageTool Free Public API on first 1500 chars of body)
     grammar_issues = []
     try:
         sample_text = visible_text[:1500]
@@ -1516,19 +1629,42 @@ def api_full_checklist_audit():
                     ctx = m.get("context", {}).get("text", "")
                     msg = m.get("shortMessage") or m.get("message", "Issue")
                     grammar_issues.append(f"{msg} ('{ctx.strip()[:45]}')")
-                add_check("Content & Quality", "Grammar & Spelling Check",
+                add_check("Content & Quality", "Grammar & Spelling Check (Body)",
                           "PASS" if not grammar_issues else "WARN",
                           f"{len(matches)} issue(s) in sample | {'; '.join(grammar_issues[:4]) or 'No issues found'}",
-                          "Review flagged spelling/grammar items" if grammar_issues else "No grammar or spelling mistakes detected in page sample")
+                          "Review flagged spelling/grammar items" if grammar_issues else "No grammar or spelling mistakes detected in body sample")
             else:
-                add_check("Content & Quality", "Grammar & Spelling Check", "WARN", "API rate-limited", "Could not run LanguageTool check right now")
+                add_check("Content & Quality", "Grammar & Spelling Check (Body)", "WARN", "API rate-limited", "Could not run LanguageTool check right now")
     except Exception:
-        add_check("Content & Quality", "Grammar & Spelling Check", "WARN", "Skipped (timeout)", "Grammar API timed out; check manually")
+        add_check("Content & Quality", "Grammar & Spelling Check (Body)", "WARN", "Skipped (timeout)", "Grammar API timed out; check manually")
 
     passed = sum(1 for c in checks if c["status"] == "PASS")
     warned = sum(1 for c in checks if c["status"] == "WARN")
     failed = sum(1 for c in checks if c["status"] == "FAIL")
     score = int((passed + warned * 0.5) / len(checks) * 100) if checks else 0
+
+    collected_data = {
+        "title": title_val,
+        "title_length": t_len,
+        "description": desc_val,
+        "description_length": d_len,
+        "keywords": kw_val,
+        "canonical": canon_href,
+        "hreflang": ", ".join(hreflangs),
+        "robots": rob_val,
+        "schemas": ", ".join(schema_types),
+        "gtm_ids": ", ".join(gtm_ids),
+        "theme_color": tc_val,
+        "h1s": " | ".join(h1s),
+        "h2s": " | ".join(h2s[:5]),
+        "total_images": len(imgs),
+        "missing_alt": miss_alt,
+        "missing_dim": miss_dim,
+        "total_links": len(anchors),
+        "missing_anchor_titles": miss_a_title,
+        "word_count": word_count,
+        "internal_links_count": len(set(internal_links))
+    }
 
     if action == "export_excel":
         wb = openpyxl.Workbook()
@@ -1542,7 +1678,6 @@ def api_full_checklist_audit():
                         top=Side(style='thin', color="CCCCCC"),
                         bottom=Side(style='thin', color="CCCCCC"))
 
-        # Sheet 1: Checklist Verification
         ws1 = wb.active
         ws1.title = "SEO Checklist Audit"
         h1_cols = ["Sr. #", "Category", "Particular", "Status", "Detected Value", "Remark"]
@@ -1562,7 +1697,6 @@ def api_full_checklist_audit():
                 if c_idx == 4:
                     cell.fill = pass_fill if v == "PASS" else (warn_fill if v == "WARN" else fail_fill)
 
-        # Sheet 2: Collected Site Data (Old/Current Data)
         ws2 = wb.create_sheet("Collected Site Data")
         data_rows = [
             ("Audited URL", url),
@@ -1581,10 +1715,12 @@ def api_full_checklist_audit():
             ("Theme Color", tc_val),
             ("H1 Tags", " | ".join(h1s)),
             ("H2 Tags (Top 5)", " | ".join(h2s[:5])),
-            ("Total Images", len(imgs)),
+            ("Body Word Count", word_count),
+            ("Body Internal Links", len(set(internal_links))),
+            ("Body Images", len(imgs)),
             ("Images Missing Alt", miss_alt),
             ("Images Missing Dimensions", miss_dim),
-            ("Total Links", len(anchors)),
+            ("Body Anchor Links", len(anchors)),
             ("Links Missing Title", miss_a_title),
         ]
         ws2.cell(row=1, column=1, value="Field").fill = header_fill
@@ -1594,6 +1730,7 @@ def api_full_checklist_audit():
         for r_idx, (k, v) in enumerate(data_rows, 2):
             ws2.cell(row=r_idx, column=1, value=k).border = border
             ws2.cell(row=r_idx, column=2, value=str(v)).border = border
+            ws2.cell(row=r_idx, column=2).alignment = wrap_align
 
         for ws in [ws1, ws2]:
             for col in ws.columns:
@@ -1615,7 +1752,9 @@ def api_full_checklist_audit():
         "score": score,
         "summary": {"total": len(checks), "passed": passed, "warned": warned, "failed": failed},
         "checks": checks,
-        "internal_links": sorted(set(internal_links))[:40]
+        "internal_links": sorted(set(internal_links))[:40],
+        "site_checks_cache": site_checks_cache,
+        "collected_data": collected_data
     })
 
 
