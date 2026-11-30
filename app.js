@@ -763,6 +763,24 @@ document.getElementById("checklist-run-btn")?.addEventListener("click", async ()
         }
 
         renderChecklistTable("ALL");
+
+        const treeCard = document.getElementById("checklist-link-tree-card");
+        const treeEl = document.getElementById("checklist-link-tree");
+        const intLinks = data.internal_links || [];
+        if (treeCard && treeEl && intLinks.length > 0) {
+            let html = `<div style="font-weight:700; color:var(--brand-cobalt); margin-bottom:6px;">🌐 ${escapeHtml(data.url)} (${intLinks.length} unique internal links)</div>`;
+            html += `<div style="border-left: 2px solid var(--border-color); margin-left: 8px; padding-left: 14px;">`;
+            intLinks.forEach((lnk, i) => {
+                const branch = i === intLinks.length - 1 ? "└──" : "├──";
+                html += `<div><span style="color:var(--text-dim);">${branch}</span> <a href="${lnk}" target="_blank" style="color:var(--text-navy); text-decoration:none;">${escapeHtml(lnk)}</a></div>`;
+            });
+            html += `</div>`;
+            treeEl.innerHTML = html;
+            treeCard.classList.remove("hidden");
+        } else if (treeCard) {
+            treeCard.classList.add("hidden");
+        }
+
         document.getElementById("checklist-results-container").classList.remove("hidden");
         hideStatus("checklist-status");
     } catch (err) {

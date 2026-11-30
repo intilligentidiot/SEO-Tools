@@ -1189,9 +1189,9 @@ def api_full_checklist_audit():
 
     # --- 2. CRITICAL HTML & <HEAD> TAGS ---
     # Doctype
-    has_doctype = raw_html.lstrip().lower().startswith("<!doctype html>")
+    has_doctype = "<!doctype html" in raw_html[:500].lower()
     add_check("Critical <head>", "HTML Doctype", "PASS" if has_doctype else "FAIL",
-              "<!doctype html>" if has_doctype else "Missing", "<!doctype html> must be defined")
+              "<!DOCTYPE html>" if has_doctype else "Missing", "<!DOCTYPE html> / <!doctype html> must be defined")
 
     # HTML Lang
     html_tag = soup.find("html")
@@ -1422,23 +1422,26 @@ def api_full_checklist_audit():
               f"PNG/JPG found: {len(bad_fmt_imgs)} | Files: {', '.join(bad_fmt_imgs[:8]) or 'All WebP/SVG/GIF'}",
               "PNG and JPG are not permissible; convert to WEBP, SVG, or GIF")
 
-    # Anchors (separate check with actual failing anchor details)
+    # Anchors (separate check with actual failing anchor URLs & # / /# links)
     anchors = soup.find_all("a", href=True)
     miss_a_list = []
     dup_a_list = []
+    hash_a_list = []
     for a in anchors:
-        a_href = a.get("href", "")
+        a_href = a.get("href", "").strip()
         a_text = a.get_text(strip=True)
         a_title = (a.get("title") or "").strip()
+        if a_href == "#" or a_href == "/#" or a_href.startswith("#"):
+            hash_a_list.append(f"{a_href} ('{a_text[:20] or 'no-text'}')")
         if not a_title:
-            miss_a_list.append(f"{a_text[:25] or a_href[:30]}")
+            miss_a_list.append(f"{a_href[:45]} ('{a_text[:20] or 'no-text'}')")
         elif a_title.lower() == a_text.lower():
-            dup_a_list.append(f"{a_text[:25]} (title==text)")
+            dup_a_list.append(f"{a_href[:45]} (title=='{a_text[:20]}')")
 
     add_check("Content & Media", "Anchor Texts & Title Attribute",
-              "PASS" if (not miss_a_list and not dup_a_list) else "WARN",
-              f"Total: {len(anchors)} | Missing title ({len(miss_a_list)}): {', '.join(miss_a_list[:6]) or 'None'} | Duplicate ({len(dup_a_list)}): {', '.join(dup_a_list[:4]) or 'None'}",
-              "Every anchor must have a descriptive title attribute that is NOT identical to the anchor text")
+              "PASS" if (not miss_a_list and not dup_a_list and not hash_a_list) else "WARN",
+              f"Total: {len(anchors)} | Missing title ({len(miss_a_list)}): {', '.join(miss_a_list[:6]) or 'None'} | Duplicate ({len(dup_a_list)}): {', '.join(dup_a_list[:4]) or 'None'} | # Links ({len(hash_a_list)}): {', '.join(hash_a_list[:4]) or 'None'}",
+              "Every anchor must have a descriptive title != anchor text, and avoid empty # or /# links")
 
     miss_alt = len(miss_alt_imgs)
     miss_dim = len(miss_dim_imgs)
@@ -1611,7 +1614,8 @@ def api_full_checklist_audit():
         "url": url,
         "score": score,
         "summary": {"total": len(checks), "passed": passed, "warned": warned, "failed": failed},
-        "checks": checks
+        "checks": checks,
+        "internal_links": sorted(set(internal_links))[:40]
     })
 
 
