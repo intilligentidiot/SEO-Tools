@@ -1296,17 +1296,31 @@ def api_full_checklist_audit():
               f"Missing: {', '.join(tw_missing)}" if tw_missing else "All 6 required Twitter tags present")
 
     # Schemas (JSON-LD) + 17-Type Page Rule Validation
-    schema_scripts = soup.find_all("script", type="application/ld+json")
+    schema_scripts = soup.find_all("script", type=re.compile(r"application/ld\+json", re.I))
     schema_types = []
+
+    def _extract_schema_types(node):
+        if isinstance(node, dict):
+            t = node.get("@type")
+            if isinstance(t, str) and t not in schema_types:
+                schema_types.append(t)
+            elif isinstance(t, list):
+                for item in t:
+                    if isinstance(item, str) and item not in schema_types:
+                        schema_types.append(item)
+            for v in node.values():
+                _extract_schema_types(v)
+        elif isinstance(node, list):
+            for item in node:
+                _extract_schema_types(item)
+
     for sc in schema_scripts:
+        raw_json = sc.get_text(strip=True)
+        if not raw_json:
+            continue
         try:
-            obj = json.loads(sc.string or "{}")
-            if isinstance(obj, dict) and "@type" in obj:
-                schema_types.append(str(obj["@type"]))
-            elif isinstance(obj, list):
-                for item in obj:
-                    if isinstance(item, dict) and "@type" in item:
-                        schema_types.append(str(item["@type"]))
+            obj = json.loads(raw_json)
+            _extract_schema_types(obj)
         except Exception:
             pass
 
