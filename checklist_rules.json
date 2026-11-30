@@ -3,7 +3,7 @@
   "title_max_length": 75,
   "description_min_length": 140,
   "description_max_length": 160,
-  "allowed_html_langs": ["en", "en-us", "en-au", "en-in"],
+  "allowed_html_langs": ["en", "en-us", "en-au", "en-in", "en-ca", "en-gb"],
   "allowed_image_formats": ["webp", "svg", "gif"],
   "max_eager_images": 2,
   "required_hreflangs": ["x-default", "en-us", "en-au", "en-ca", "en-gb"],

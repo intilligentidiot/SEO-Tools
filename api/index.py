@@ -1209,7 +1209,7 @@ def api_full_checklist_audit():
     title_max = int(cfg.get("title_max_length", 75))
     desc_min = int(cfg.get("description_min_length", 140))
     desc_max = int(cfg.get("description_max_length", 160))
-    valid_langs = {x.lower() for x in cfg.get("allowed_html_langs", ["en", "en-us", "en-au", "en-in"])}
+    valid_langs = {x.lower() for x in cfg.get("allowed_html_langs", ["en", "en-us", "en-au", "en-in", "en-ca", "en-gb"])}
     allowed_img_exts = {f".{x.lower().lstrip('.')}" for x in cfg.get("allowed_image_formats", ["webp", "svg", "gif"])}
     max_eager = int(cfg.get("max_eager_images", 2))
     req_hreflangs = [x.lower() for x in cfg.get("required_hreflangs", ["x-default", "en-us", "en-au", "en-ca", "en-gb"])]
