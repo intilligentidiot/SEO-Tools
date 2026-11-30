@@ -1074,6 +1074,17 @@ def api_full_checklist_audit():
     data = request.get_json(silent=True) or {}
     action = data.get("action", "audit")
     url = data.get("url", "").strip()
+    rules = data.get("rules") or {}
+
+    title_min = int(rules.get("title_min", 50))
+    title_max = int(rules.get("title_max", 75))
+    desc_min = int(rules.get("desc_min", 120))
+    desc_max = int(rules.get("desc_max", 165))
+    valid_langs = {x.strip().lower() for x in str(rules.get("valid_langs", "en, en-us, en-au, en-in")).split(",") if x.strip()}
+    allowed_img_exts = {f".{x.strip().lower().lstrip('.')}" for x in str(rules.get("allowed_img_formats", "webp, svg, gif")).split(",") if x.strip()}
+    max_eager = int(rules.get("max_eager", 2))
+    og_required = [x.strip() for x in str(rules.get("og_tags", "og:title, og:locale, og:url, og:type, og:description, og:image, og:logo")).split(",") if x.strip()]
+    tw_required = [x.strip() for x in str(rules.get("twitter_tags", "twitter:card, twitter:site, twitter:title, twitter:description, twitter:image, twitter:image:alt")).split(",") if x.strip()]
 
     if not url:
         return jsonify({"error": "URL is required"}), 400
@@ -1173,10 +1184,9 @@ def api_full_checklist_audit():
     # HTML Lang
     html_tag = soup.find("html")
     lang_val = html_tag.get("lang", "").strip() if html_tag else ""
-    valid_langs = {"en", "en-us", "en-au", "en-in"}
     add_check("Critical <head>", "HTML Lang Tag",
               "PASS" if lang_val.lower() in valid_langs else ("WARN" if lang_val else "FAIL"),
-              lang_val or "Missing", "Permissible: en, en-US, en-AU, en-IN")
+              lang_val or "Missing", f"Permissible: {', '.join(sorted(valid_langs))}")
 
     # Charset
     charset_tag = soup.find("meta", charset=True) or soup.find("meta", attrs={"http-equiv": re.compile("content-type", re.I)})
@@ -1221,15 +1231,15 @@ def api_full_checklist_audit():
     title_val = title_tag.get_text(strip=True) if title_tag else ""
     t_len = len(title_val)
     add_check("Critical <head>", "Meta Title",
-              "PASS" if 50 <= t_len <= 75 else ("WARN" if t_len > 0 else "FAIL"),
-              f"({t_len} chars) {title_val}", "Target: 60–75 characters")
+              "PASS" if title_min <= t_len <= title_max else ("WARN" if t_len > 0 else "FAIL"),
+              f"({t_len} chars) {title_val}", f"Target: {title_min}–{title_max} characters")
 
     desc_tag = soup.find("meta", attrs={"name": re.compile("^description$", re.I)})
     desc_val = desc_tag.get("content", "").strip() if desc_tag else ""
     d_len = len(desc_val)
     add_check("Critical <head>", "Meta Description",
-              "PASS" if 120 <= d_len <= 165 else ("WARN" if d_len > 0 else "FAIL"),
-              f"({d_len} chars) {desc_val}", "Target: 140–160 characters")
+              "PASS" if desc_min <= d_len <= desc_max else ("WARN" if d_len > 0 else "FAIL"),
+              f"({d_len} chars) {desc_val}", f"Target: {desc_min}–{desc_max} characters")
 
     # Robots / Googlebot / Bingbot / Noindex
     rob_tag = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)})
@@ -1246,7 +1256,6 @@ def api_full_checklist_audit():
               "WARNING: noindex detected!" if has_noindex else "Ensure robots, googlebot, and bingbot are set to index, follow")
 
     # --- 3. SOCIAL, SCHEMA & TRACKING ---
-    og_required = ["og:title", "og:locale", "og:url", "og:type", "og:description", "og:image", "og:logo"]
     og_found = {}
     for prop in og_required:
         t = soup.find("meta", property=prop)
@@ -1257,9 +1266,8 @@ def api_full_checklist_audit():
     add_check("Social & Schema", "OpenGraph (OG) Tags",
               "PASS" if not og_missing else ("WARN" if og_found else "FAIL"),
               f"{len(og_found)}/{len(og_required)} | {og_data_str}",
-              f"Missing: {', '.join(og_missing)}" if og_missing else "All 7 required OG tags present")
+              f"Missing: {', '.join(og_missing)}" if og_missing else f"All {len(og_required)} required OG tags present")
 
-    tw_required = ["twitter:card", "twitter:site", "twitter:title", "twitter:description", "twitter:image", "twitter:image:alt"]
     tw_found = {}
     for name in tw_required:
         t = soup.find("meta", attrs={"name": name})
@@ -1333,7 +1341,11 @@ def api_full_checklist_audit():
     miss_alt_imgs = [i.get("src", "[no-src]") for i in imgs if not (i.get("alt") or "").strip()]
     miss_dim_imgs = [i.get("src", "[no-src]") for i in imgs if not i.get("width") or not i.get("height")]
     eager_imgs = [i.get("src", "[no-src]") for i in imgs if (i.get("loading") or "eager").lower() == "eager"]
-    bad_fmt_imgs = [i.get("src", "[no-src]") for i in imgs if urlparse(i.get("src", "")).path.lower().endswith((".png", ".jpg", ".jpeg"))]
+    bad_fmt_imgs = [
+        i.get("src", "[no-src]") for i in imgs
+        if urlparse(i.get("src", "")).path.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"))
+        and not any(urlparse(i.get("src", "")).path.lower().endswith(ext) for ext in allowed_img_exts)
+    ]
 
     add_check("Content & Media", "Image Alts & Title",
               "PASS" if len(miss_alt_imgs) == 0 else "FAIL",
@@ -1341,19 +1353,19 @@ def api_full_checklist_audit():
               "Every image must have a descriptive alt attribute")
 
     add_check("Content & Media", "Image Loading (lazy/eager)",
-              "PASS" if len(eager_imgs) <= 2 else "WARN",
-              f"Eager: {len(eager_imgs)} | Lazy: {len(imgs) - len(eager_imgs)} | Eager URLs: {', '.join(eager_imgs[:5]) or 'None'}",
-              "Use eager ONLY for above-the-fold images; rest must be loading='lazy'")
+              "PASS" if len(eager_imgs) <= max_eager else "WARN",
+              f"Eager: {len(eager_imgs)} (max {max_eager}) | Lazy: {len(imgs) - len(eager_imgs)} | Eager URLs: {', '.join(eager_imgs[:5]) or 'None'}",
+              f"Use eager ONLY for above-the-fold images (max {max_eager}); rest must be loading='lazy'")
 
     add_check("Content & Media", "Explicit Image Size (width/height)",
               "PASS" if len(miss_dim_imgs) == 0 else "FAIL",
               f"{len(imgs) - len(miss_dim_imgs)}/{len(imgs)} have WxH | Missing: {', '.join(miss_dim_imgs[:8]) or 'None'}",
               "Every image must have explicit width and height for page speed (CLS)")
 
-    add_check("Content & Media", "Image Format (WEBP/SVG/GIF only)",
+    add_check("Content & Media", "Image Format",
               "PASS" if len(bad_fmt_imgs) == 0 else "FAIL",
-              f"PNG/JPG found: {len(bad_fmt_imgs)} | Files: {', '.join(bad_fmt_imgs[:8]) or 'All WebP/SVG/GIF'}",
-              "PNG and JPG are not permissible; convert to WEBP, SVG, or GIF")
+              f"Disallowed found: {len(bad_fmt_imgs)} | Files: {', '.join(bad_fmt_imgs[:8]) or 'All allowed formats'}",
+              f"Only {', '.join(sorted(allowed_img_exts))} are permissible")
 
     # Anchors (separate check with actual failing anchor details)
     anchors = soup.find_all("a", href=True)
