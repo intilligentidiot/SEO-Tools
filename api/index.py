@@ -1205,15 +1205,23 @@ def api_full_checklist_audit():
         except Exception:
             cfg = {}
 
-    title_min = int(cfg.get("title_min_length", 50))
+    title_min = int(cfg.get("title_min_length", 60))
     title_max = int(cfg.get("title_max_length", 75))
-    desc_min = int(cfg.get("description_min_length", 120))
-    desc_max = int(cfg.get("description_max_length", 165))
+    desc_min = int(cfg.get("description_min_length", 140))
+    desc_max = int(cfg.get("description_max_length", 160))
     valid_langs = {x.lower() for x in cfg.get("allowed_html_langs", ["en", "en-us", "en-au", "en-in"])}
     allowed_img_exts = {f".{x.lower().lstrip('.')}" for x in cfg.get("allowed_image_formats", ["webp", "svg", "gif"])}
     max_eager = int(cfg.get("max_eager_images", 2))
-    og_required = cfg.get("required_og_tags", ["og:title", "og:locale", "og:url", "og:type", "og:description", "og:image", "og:logo"])
-    tw_required = cfg.get("required_twitter_tags", ["twitter:card", "twitter:site", "twitter:title", "twitter:description", "twitter:image", "twitter:image:alt"])
+    req_hreflangs = [x.lower() for x in cfg.get("required_hreflangs", ["x-default", "en-us", "en-au", "en-ca", "en-gb"])]
+    og_required = cfg.get("required_og_tags", [
+        "og:type", "og:site_name", "og:logo", "og:title", "og:description",
+        "og:locale", "og:url", "og:image", "og:image:secure_url",
+        "og:image:width", "og:image:height", "og:image:type"
+    ])
+    tw_required = cfg.get("required_twitter_tags", [
+        "twitter:card", "twitter:site", "twitter:url",
+        "twitter:title", "twitter:description", "twitter:image"
+    ])
     req_sizes = set(cfg.get("required_apple_touch_icon_sizes", ["57x57", "72x72", "76x76", "114x114", "120x120", "144x144", "152x152", "180x180"]))
     schema_rules = cfg.get("schema_rules_by_page_type", {})
 
@@ -1272,7 +1280,7 @@ def api_full_checklist_audit():
         add_check(
             "Site-Level", "Domain Redirect Check",
             "PASS" if redirect_ok else "WARN",
-            " | ".join(redirect_notes[:2]) + "...",
+            " | ".join(redirect_notes),
             "All variants should 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
         )
 
@@ -1280,11 +1288,15 @@ def api_full_checklist_audit():
         try:
             r_rob = requests.get(f"{base_origin}/robots.txt", headers=HEADERS, timeout=5)
             if r_rob.status_code == 200:
-                has_sm = "sitemap:" in r_rob.text.lower()
-                add_check("Site-Level", "robots.txt", "PASS" if has_sm else "WARN",
-                          "Found (200 OK)", "Sitemap declared in robots.txt" if has_sm else "robots.txt found, but Sitemap: line is missing")
+                lines_rob = [ln.strip() for ln in r_rob.text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+                allows = sum(1 for ln in lines_rob if ln.lower().startswith("allow:"))
+                disallows = sum(1 for ln in lines_rob if ln.lower().startswith("disallow:"))
+                sitemaps_rob = [ln for ln in lines_rob if ln.lower().startswith("sitemap:")]
+                add_check("Site-Level", "robots.txt", "PASS" if sitemaps_rob else "WARN",
+                          f"HTTP 200 OK | Allow: {allows} | Disallow: {disallows} | Sitemap: {', '.join(sitemaps_rob) or 'Missing'}",
+                          "Verify Allow/Disallow directives & XML sitemap in Search Console" if sitemaps_rob else "robots.txt found, but XML Sitemap line is missing")
             else:
-                add_check("Site-Level", "robots.txt", "FAIL", f"HTTP {r_rob.status_code}", "robots.txt not found")
+                add_check("Site-Level", "robots.txt", "FAIL", f"HTTP {r_rob.status_code}", "robots.txt did not return 200 OK")
         except Exception:
             add_check("Site-Level", "robots.txt", "FAIL", "Error", "Could not fetch robots.txt")
 
@@ -1292,10 +1304,26 @@ def api_full_checklist_audit():
         try:
             r_sm = requests.get(f"{base_origin}/sitemap.xml", headers=HEADERS, timeout=5)
             if r_sm.status_code == 200 and ("<urlset" in r_sm.text or "<sitemapindex" in r_sm.text):
+                is_index = "<sitemapindex" in r_sm.text
+                sub_locs = re.findall(r"<loc>(.*?)</loc>", r_sm.text)[:8] if is_index else []
                 lastmods = re.findall(r"<lastmod>(.*?)</lastmod>", r_sm.text)
                 latest = lastmods[0] if lastmods else "No <lastmod> tag"
-                add_check("Site-Level", "sitemap.xml", "PASS" if lastmods else "WARN",
-                          f"Found | Latest: {latest}", "Verify timestamps (YYYY-MM-DDTHH:MM:SSZ) & update every 45 days")
+                stale_note = ""
+                is_stale = False
+                if lastmods:
+                    try:
+                        dt_mod = datetime.strptime(lastmods[0][:10], "%Y-%m-%d")
+                        age_days = (datetime.utcnow() - dt_mod).days
+                        if age_days > 45:
+                            is_stale = True
+                            stale_note = f" ({age_days}d old > 45d limit!)"
+                    except Exception:
+                        pass
+                sm_val = f"{'SitemapIndex' if is_index else 'UrlSet'} | Latest: {latest}{stale_note}"
+                if sub_locs:
+                    sm_val += f" | Sub-sitemaps: {', '.join(sub_locs[:5])}"
+                add_check("Site-Level", "sitemap.xml", "PASS" if (lastmods and not is_stale) else "WARN",
+                          sm_val, "Segregate Main, Blogs, Infographics, Projects, Misc; update every 45 days (YYYY-MM-DDTHH:MM:SSZ)")
             else:
                 add_check("Site-Level", "sitemap.xml", "FAIL", f"HTTP {r_sm.status_code}", "sitemap.xml missing or invalid")
         except Exception:
@@ -1307,7 +1335,7 @@ def api_full_checklist_audit():
             add_check("Site-Level", "404 Implementation",
                       "PASS" if r_404.status_code == 404 else "FAIL",
                       f"HTTP {r_404.status_code}",
-                      "Proper 404 status code returned" if r_404.status_code == 404 else "Soft-404 detected! Must return HTTP 404")
+                      "Proper 404 status code returned" if r_404.status_code == 404 else "Soft-404 detected! Invalid URLs must return HTTP 404")
         except Exception:
             add_check("Site-Level", "404 Implementation", "WARN", "Error", "Could not test 404 page")
 
@@ -1337,10 +1365,9 @@ def api_full_checklist_audit():
     # HTML Lang
     html_tag = soup.find("html")
     lang_val = html_tag.get("lang", "").strip() if html_tag else ""
-    valid_langs = {"en", "en-us", "en-au", "en-in"}
     add_check("Critical <head>", "HTML Lang Tag",
               "PASS" if lang_val.lower() in valid_langs else ("WARN" if lang_val else "FAIL"),
-              lang_val or "Missing", "Permissible: en, en-US, en-AU, en-IN")
+              lang_val or "Missing", f"Permissible: {', '.join(sorted(valid_langs))}")
 
     # Charset
     charset_tag = soup.find("meta", charset=True) or soup.find("meta", attrs={"http-equiv": re.compile("content-type", re.I)})
@@ -1351,49 +1378,54 @@ def api_full_checklist_audit():
     # Preconnect & DNS-Prefetch
     preconnects = soup.find_all("link", rel=lambda r: r and ("preconnect" in r or "dns-prefetch" in r))
     add_check("Critical <head>", "DNS-Prefetch & Preconnect", "PASS" if preconnects else "WARN",
-              f"{len(preconnects)} found", "Recommended for faster external font/CDN loading")
+              f"{len(preconnects)} found | {', '.join(p.get('href', '') for p in preconnects[:5]) or 'None'}",
+              "Recommended for faster external font/CDN loading")
 
     # Preload
     preloads = soup.find_all("link", rel=lambda r: r and "preload" in r)
     add_check("Critical <head>", "Viewport Image Preload", "PASS" if preloads else "WARN",
-              f"{len(preloads)} found", "Preload largest above-the-fold image for better LCP")
+              f"{len(preloads)} found | {', '.join(p.get('href', '') for p in preloads[:5]) or 'None'}",
+              "Preload largest viewport image for better LCP")
 
     # Viewport
     vp = soup.find("meta", attrs={"name": re.compile("^viewport$", re.I)})
     vp_content = vp.get("content", "") if vp else ""
-    add_check("Critical <head>", "Viewport Tag", "PASS" if "width=device-width" in vp_content else "FAIL",
-              vp_content or "Missing", "Required for mobile responsiveness")
+    vp_ok = ("width=device-width" in vp_content and "initial-scale=1" in vp_content)
+    add_check("Critical <head>", "Viewport Tag", "PASS" if vp_ok else ("WARN" if vp_content else "FAIL"),
+              vp_content or "Missing", "Expected: width=device-width, initial-scale=1.0, user-scalable=yes")
 
     # Canonical & Hreflang
     canon = soup.find("link", attrs={"rel": re.compile("^canonical$", re.I)})
     canon_href = canon.get("href", "").strip() if canon else ""
     hreflangs = [h.get("hreflang", "").lower() for h in soup.find_all("link", attrs={"rel": "alternate", "hreflang": True})]
+    missing_hl = [h for h in req_hreflangs if h not in hreflangs]
     add_check("Critical <head>", "Canonical Tag", "PASS" if canon_href else "FAIL",
               canon_href or "Missing", "Canonical URL must be defined")
     add_check("Critical <head>", "Hreflang Tags",
-              "PASS" if "x-default" in hreflangs else ("WARN" if hreflangs else "WARN"),
-              ", ".join(hreflangs) if hreflangs else "None", "Set x-default, en-us, en-au, en-ca, en-gb if multi-regional")
+              "PASS" if not missing_hl else "WARN",
+              f"Found ({len(hreflangs)}): {', '.join(hreflangs) or 'None'}",
+              f"Missing set: {', '.join(missing_hl)}" if missing_hl else "Full hreflang set present (x-default + regions)")
 
     # Meta Keywords
     kw_tag = soup.find("meta", attrs={"name": re.compile("^keywords$", re.I)})
     kw_val = kw_tag.get("content", "").strip() if kw_tag else ""
-    add_check("Critical <head>", "Meta Keywords (Bing)", "PASS" if kw_val else "WARN",
-              kw_val[:120] if kw_val else "Missing", "Important for Bing SEO")
+    add_check("Critical <head>", "Meta Keywords (Bing)", "PASS" if kw_val else "FAIL",
+              kw_val[:200] if kw_val else "Missing", "Critical for Bing SEO; add relevant keywords")
 
     # Title & Description
     title_tag = soup.find("title")
     title_val = title_tag.get_text(strip=True) if title_tag else ""
     t_len = len(title_val)
     add_check("Critical <head>", "Meta Title",
-              "PASS" if 50 <= t_len <= 75 else ("WARN" if t_len > 0 else "FAIL"),
-              f"({t_len} chars) {title_val}", "Target: 60–75 characters")
+              "PASS" if title_min <= t_len <= title_max else ("WARN" if t_len > 0 else "FAIL"),
+              f"({t_len} chars) {title_val}", f"Target: {title_min}–{title_max} characters")
 
     desc_tag = soup.find("meta", attrs={"name": re.compile("^description$", re.I)})
     desc_val = desc_tag.get("content", "").strip() if desc_tag else ""
     d_len = len(desc_val)
     add_check("Critical <head>", "Meta Description",
-              "PASS" if 120 <= d_len <= 165 else ("WARN" if d_len > 0 else "FAIL"),
-              f"({d_len} chars) {desc_val}", "Target: 140–160 characters")
+              "PASS" if desc_min <= d_len <= desc_max else ("WARN" if d_len > 0 else "FAIL"),
+              f"({d_len} chars) {desc_val}", f"Target: {desc_min}–{desc_max} characters")
 
     # Robots / Googlebot / Bingbot / Noindex
     rob_tag = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)})
@@ -1403,38 +1435,37 @@ def api_full_checklist_audit():
     gbot_val = gbot_tag.get("content", "").strip() if gbot_tag else ""
     bbot_val = bbot_tag.get("content", "").strip() if bbot_tag else ""
     has_noindex = "noindex" in rob_val.lower()
+    bots_ok = ("index" in rob_val.lower() and "max-snippet:-1" in gbot_val.lower() and "max-snippet:-1" in bbot_val.lower())
     rob_summary = f"robots: {rob_val or 'Missing'} | googlebot: {gbot_val or 'Missing'} | bingbot: {bbot_val or 'Missing'}"
     add_check("Critical <head>", "Robots, Googlebot & Bingbot Tags",
-              "FAIL" if has_noindex else ("PASS" if (rob_val and gbot_val and bbot_val) else "WARN"),
+              "FAIL" if has_noindex else ("PASS" if bots_ok else "WARN"),
               rob_summary,
-              "WARNING: noindex detected!" if has_noindex else "Ensure robots, googlebot, and bingbot are set to index, follow")
+              "WARNING: noindex detected!" if has_noindex else "Ensure robots, googlebot, and bingbot include index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1")
 
     # --- 3. SOCIAL, SCHEMA & TRACKING ---
-    og_required = ["og:title", "og:locale", "og:url", "og:type", "og:description", "og:image", "og:logo"]
     og_found = {}
     for prop in og_required:
-        t = soup.find("meta", property=prop)
+        t = soup.find("meta", property=prop) or soup.find("meta", attrs={"name": prop})
         if t and t.get("content"):
             og_found[prop] = t["content"].strip()
     og_missing = [p for p in og_required if p not in og_found]
     og_data_str = " | ".join(f"{k}={v}" for k, v in og_found.items()) or "None found"
     add_check("Social & Schema", "OpenGraph (OG) Tags",
               "PASS" if not og_missing else ("WARN" if og_found else "FAIL"),
-              f"{len(og_found)}/{len(og_required)} | {og_data_str}",
-              f"Missing: {', '.join(og_missing)}" if og_missing else "All 7 required OG tags present")
+              f"{len(og_found)}/{len(og_required)} present | {og_data_str}",
+              f"Missing ({len(og_missing)}): {', '.join(og_missing)}" if og_missing else f"All {len(og_required)} required OG tags present")
 
-    tw_required = ["twitter:card", "twitter:site", "twitter:title", "twitter:description", "twitter:image", "twitter:image:alt"]
     tw_found = {}
     for name in tw_required:
-        t = soup.find("meta", attrs={"name": name})
+        t = soup.find("meta", attrs={"name": name}) or soup.find("meta", property=name)
         if t and t.get("content"):
             tw_found[name] = t["content"].strip()
     tw_missing = [n for n in tw_required if n not in tw_found]
     tw_data_str = " | ".join(f"{k}={v}" for k, v in tw_found.items()) or "None found"
     add_check("Social & Schema", "Twitter Card Tags",
               "PASS" if not tw_missing else ("WARN" if tw_found else "FAIL"),
-              f"{len(tw_found)}/{len(tw_required)} | {tw_data_str}",
-              f"Missing: {', '.join(tw_missing)}" if tw_missing else "All 6 required Twitter tags present")
+              f"{len(tw_found)}/{len(tw_required)} present | {tw_data_str}",
+              f"Missing ({len(tw_missing)}): {', '.join(tw_missing)}" if tw_missing else f"All {len(tw_required)} required Twitter tags present")
 
     # Schemas (JSON-LD) + 17-Type Page Rule Validation
     schema_scripts = soup.find_all("script", type=re.compile(r"application/ld\+json", re.I))

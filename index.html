@@ -533,26 +533,16 @@
                     </div>
                 </div>
 
-                <div class="table-container">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>Category</th>
-                                <th>Particular</th>
-                                <th>Status</th>
-                                <th>Detected Value</th>
-                                <th>Remark</th>
-                            </tr>
-                        </thead>
-                        <tbody id="checklist-table-body"></tbody>
-                    </table>
-                </div>
+                <!-- Grouped Checklist Cards -->
+                <div id="checklist-cards-container"></div>
 
                 <!-- Visual Internal Linking Tree -->
                 <div id="checklist-link-tree-card" class="card hidden" style="margin-top: 24px;">
-                    <div class="meta-label">Internal Linking Visual Tree</div>
-                    <div id="checklist-link-tree" style="font-family: var(--font-mono); font-size: 12px; line-height: 1.8;"></div>
+                    <div class="results-header" style="margin-bottom: 10px;">
+                        <div class="meta-label" style="margin-bottom: 0;">Body Internal Linking Map (Excl. Header/Footer)</div>
+                        <button id="checklist-copy-links-btn" class="btn secondary" style="padding: 5px 12px; font-size: 11px;">Copy Internal URLs</button>
+                    </div>
+                    <div id="checklist-link-tree"></div>
                 </div>
             </div>
         </section>

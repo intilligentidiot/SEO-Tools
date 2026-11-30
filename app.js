@@ -732,34 +732,93 @@ if (checklistInputEl && checklistCountEl) {
     });
 }
 
+function formatChecklistValueChips(rawVal) {
+    if (!rawVal) return `<div class="checklist-data-chip">—</div>`;
+    const parts = String(rawVal).split(" | ").map(s => s.trim()).filter(Boolean);
+    if (parts.length <= 1 && rawVal.length <= 160) {
+        return `<div class="checklist-data-chip">${escapeHtml(rawVal)}</div>`;
+    }
+    if (parts.length <= 3) {
+        return parts.map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
+    }
+    const preview = parts.slice(0, 2).map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
+    const rest = parts.slice(2).map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
+    return `${preview}<details class="checklist-details-toggle"><summary>Show ${parts.length - 2} more items</summary><div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">${rest}</div></details>`;
+}
+
 function renderChecklistTable(filter = "ALL") {
-    const tbody = document.getElementById("checklist-table-body");
-    if (!tbody) return;
-    tbody.innerHTML = "";
+    const container = document.getElementById("checklist-cards-container");
+    if (!container) return;
+    container.innerHTML = "";
 
     const filtered = filter === "ALL"
         ? currentChecklistChecks
         : currentChecklistChecks.filter(c => c.status === filter);
 
-    filtered.forEach((chk, idx) => {
-        const pillClass = chk.status === "PASS" ? "pill-ok" : (chk.status === "WARN" ? "pill-warn" : "pill-bad");
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-            <td>${idx + 1}</td>
-            <td style="font-weight:600; color:var(--brand-cobalt); white-space:normal;">${escapeHtml(chk.category)}</td>
-            <td style="font-weight:600; white-space:normal;">${escapeHtml(chk.particular)}</td>
-            <td><span class="pill ${pillClass}">${chk.status}</span></td>
-            <td style="max-width:420px; white-space:normal; word-break:break-word; line-height:1.45;">${escapeHtml(chk.value)}</td>
-            <td style="max-width:300px; white-space:normal; word-break:break-word; color:var(--text-muted); line-height:1.45;">${escapeHtml(chk.remark)}</td>
+    if (filtered.length === 0) {
+        container.innerHTML = `<div class="card" style="text-align:center; color:var(--text-muted); font-family:var(--font-mono);">No checks match this filter.</div>`;
+        return;
+    }
+
+    // Group checks by category preserving order
+    const groups = [];
+    const groupMap = {};
+    filtered.forEach(chk => {
+        if (!groupMap[chk.category]) {
+            groupMap[chk.category] = [];
+            groups.push(chk.category);
+        }
+        groupMap[chk.category].push(chk);
+    });
+
+    groups.forEach(cat => {
+        const items = groupMap[cat];
+        const passCount = items.filter(i => i.status === "PASS").length;
+        const failCount = items.filter(i => i.status === "FAIL").length;
+        const warnCount = items.filter(i => i.status === "WARN").length;
+
+        const card = document.createElement("div");
+        card.className = "checklist-category-group";
+
+        let rowsHtml = "";
+        items.forEach(chk => {
+            const pillClass = chk.status === "PASS" ? "pill-ok" : (chk.status === "WARN" ? "pill-warn" : "pill-bad");
+            rowsHtml += `
+                <div class="checklist-item-row">
+                    <div><span class="pill ${pillClass}" style="margin-left:0; padding:4px 10px;">${chk.status}</span></div>
+                    <div>
+                        <div class="checklist-item-title">${escapeHtml(chk.particular)}</div>
+                        <div class="checklist-item-remark">${escapeHtml(chk.remark)}</div>
+                    </div>
+                    <div class="checklist-data-chips">
+                        ${formatChecklistValueChips(chk.value)}
+                    </div>
+                </div>
+            `;
+        });
+
+        card.innerHTML = `
+            <div class="checklist-category-header">
+                <span class="checklist-category-title">${escapeHtml(cat)}</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <span class="pill pill-ok">${passCount} Pass</span>
+                    ${warnCount ? `<span class="pill pill-warn">${warnCount} Warn</span>` : ""}
+                    ${failCount ? `<span class="pill pill-bad">${failCount} Fail</span>` : ""}
+                </div>
+            </div>
+            <div>${rowsHtml}</div>
         `;
-        tbody.appendChild(tr);
+        container.appendChild(card);
     });
 }
+
+let currentDisplayedInternalLinks = [];
 
 function displayChecklistResult(data) {
     if (!data) return;
     currentChecklistUrl = data.url;
     currentChecklistChecks = data.checks || [];
+    currentDisplayedInternalLinks = data.internal_links || [];
 
     const scoreEl = document.getElementById("checklist-score");
     scoreEl.textContent = `${data.score}%`;
@@ -785,13 +844,12 @@ function displayChecklistResult(data) {
 
     const treeCard = document.getElementById("checklist-link-tree-card");
     const treeEl = document.getElementById("checklist-link-tree");
-    const intLinks = data.internal_links || [];
+    const intLinks = currentDisplayedInternalLinks;
     if (treeCard && treeEl && intLinks.length > 0) {
-        let html = `<div style="font-weight:700; color:var(--brand-cobalt); margin-bottom:6px;">🌐 ${escapeHtml(data.url)} (${intLinks.length} unique body internal links, excl. header/footer)</div>`;
-        html += `<div style="border-left: 2px solid var(--border-color); margin-left: 8px; padding-left: 14px;">`;
-        intLinks.forEach((lnk, i) => {
-            const branch = i === intLinks.length - 1 ? "└──" : "├──";
-            html += `<div><span style="color:var(--text-dim);">${branch}</span> <a href="${lnk}" target="_blank" style="color:var(--text-navy); text-decoration:none;">${escapeHtml(lnk)}</a></div>`;
+        let html = `<div style="font-weight:700; color:var(--brand-cobalt); font-size:13px;">🌐 ${escapeHtml(data.url)} — ${intLinks.length} unique body internal link(s)</div>`;
+        html += `<div class="link-tree-grid">`;
+        intLinks.forEach(lnk => {
+            html += `<a href="${lnk}" target="_blank" class="link-tree-node" title="${escapeHtml(lnk)}">↗ ${escapeHtml(lnk)}</a>`;
         });
         html += `</div>`;
         treeEl.innerHTML = html;
@@ -800,6 +858,13 @@ function displayChecklistResult(data) {
         treeCard.classList.add("hidden");
     }
 }
+
+document.getElementById("checklist-copy-links-btn")?.addEventListener("click", () => {
+    if (!currentDisplayedInternalLinks || currentDisplayedInternalLinks.length === 0) return;
+    navigator.clipboard.writeText(currentDisplayedInternalLinks.join("\n")).then(() => {
+        alert(`Copied ${currentDisplayedInternalLinks.length} internal URLs to clipboard!`);
+    });
+});
 
 document.getElementById("checklist-page-select")?.addEventListener("change", (e) => {
     const idx = parseInt(e.target.value, 10);

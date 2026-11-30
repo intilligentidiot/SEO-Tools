@@ -1,27 +1,33 @@
 {
-  "title_min_length": 50,
+  "title_min_length": 60,
   "title_max_length": 75,
-  "description_min_length": 120,
-  "description_max_length": 165,
+  "description_min_length": 140,
+  "description_max_length": 160,
   "allowed_html_langs": ["en", "en-us", "en-au", "en-in"],
   "allowed_image_formats": ["webp", "svg", "gif"],
   "max_eager_images": 2,
+  "required_hreflangs": ["x-default", "en-us", "en-au", "en-ca", "en-gb"],
   "required_og_tags": [
+    "og:type",
+    "og:site_name",
+    "og:logo",
     "og:title",
+    "og:description",
     "og:locale",
     "og:url",
-    "og:type",
-    "og:description",
     "og:image",
-    "og:logo"
+    "og:image:secure_url",
+    "og:image:width",
+    "og:image:height",
+    "og:image:type"
   ],
   "required_twitter_tags": [
     "twitter:card",
     "twitter:site",
+    "twitter:url",
     "twitter:title",
     "twitter:description",
-    "twitter:image",
-    "twitter:image:alt"
+    "twitter:image"
   ],
   "required_apple_touch_icon_sizes": [
     "57x57",
