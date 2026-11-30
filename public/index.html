@@ -11,40 +11,55 @@
 </head>
 <body>
 
-    <main class="app-container">
+    <!-- Mobile Top Bar -->
+    <div class="mobile-topbar">
+        <div class="brand-suite-tag">
+            <span class="brand-suite-title">SEO &amp; Growth Engine</span>
+            <span class="brand-badge-pro">PRO</span>
+        </div>
+        <button id="mobile-menu-btn" class="mobile-menu-btn">☰ Tools</button>
+    </div>
+
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+    <div class="app-shell">
         <!-- ======================================================== -->
-        <!-- TOP BRAND HEADER (CLEAN WHITE) -->
+        <!-- LEFT SIDEBAR NAVIGATION -->
         <!-- ======================================================== -->
-        <header class="top-brand-header">
-            <div class="brand-logo-lockup">
-                <div class="brand-suite-tag" style="border-left: none; padding-left: 0;">
-                    <span class="brand-suite-title" style="font-size: 18px;">SEO &amp; Growth Engine</span>
-                    <span class="brand-badge-pro">PRO SUITE</span>
+        <aside id="app-sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <div class="brand-suite-tag">
+                    <span class="brand-suite-title">SEO Engine</span>
+                    <span class="brand-badge-pro">PRO</span>
                 </div>
+                <button id="sidebar-close-btn" class="sidebar-close-btn" aria-label="Close menu">✕</button>
             </div>
-            <div class="header-meta-actions">
+
+            <div class="sidebar-section-label">SEO &amp; Growth Tools</div>
+            <nav class="nav-tabs">
+                <button class="tab-btn active" data-tab="meta">⚡ Meta Scraper</button>
+                <button class="tab-btn" data-tab="sitemap">🗺️ Image Sitemap</button>
+                <button class="tab-btn" data-tab="audit">🔍 SEO &amp; Image Audit</button>
+                <button class="tab-btn" data-tab="checklist">✅ Full Checklist</button>
+                <button class="tab-btn" data-tab="backlinks">🔗 Backlink Finder</button>
+                <button class="tab-btn" data-tab="schema">📄 Schema Generator</button>
+                <button class="tab-btn" data-tab="shorts">🔥 Shorts Hunter</button>
+                <button class="tab-btn" data-tab="video">🎬 Video Downloader</button>
+            </nav>
+
+            <div class="sidebar-footer">
                 <div class="system-status">
                     <span class="system-status-dot"></span>
                     <span>All Systems Operational</span>
                 </div>
             </div>
-        </header>
+        </aside>
 
         <!-- ======================================================== -->
-        <!-- HORIZONTAL TOOL NAVIGATION TABS -->
+        <!-- MAIN WORKSPACE -->
         <!-- ======================================================== -->
-        <nav class="nav-tabs-wrapper">
-            <div class="nav-tabs">
-                <button class="tab-btn active" data-tab="meta">⚡ Meta Scraper</button>
-                <button class="tab-btn" data-tab="sitemap">🗺️ Image Sitemap</button>
-                <button class="tab-btn" data-tab="audit">🔍 SEO & Image Audit</button>
-                <button class="tab-btn" data-tab="backlinks">🔗 Backlink Finder</button>
-                <button class="tab-btn" data-tab="schema">📄 Schema Generator</button>
-                <button class="tab-btn" data-tab="shorts">🔥 Shorts Hunter</button>
-                <button class="tab-btn" data-tab="video">🎬 Video Downloader</button>
-                <button class="tab-btn" data-tab="checklist">✅ Full Checklist</button>
-            </div>
-        </nav>
+        <div class="main-workspace">
+            <main class="app-container">
 
         <!-- ======================================================== -->
         <!-- 1. TAB: META TAG SCRAPER -->
@@ -547,7 +562,9 @@
             </div>
         </section>
 
-    </main>
+            </main>
+        </div>
+    </div>
 
     <script src="app.js" defer></script>
 </body>

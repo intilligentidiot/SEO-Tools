@@ -4,9 +4,24 @@
 
 const API_BASE = "";
 
-// --- Tab Switching Logic ---
+// --- Tab Switching & Mobile Sidebar Drawer ---
 const tabButtons = document.querySelectorAll(".tab-btn");
 const toolPanels = document.querySelectorAll(".tool-panel");
+const sidebarEl = document.getElementById("app-sidebar");
+const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+
+function closeMobileSidebar() {
+    sidebarEl?.classList.remove("open");
+    sidebarBackdrop?.classList.remove("open");
+}
+
+document.getElementById("mobile-menu-btn")?.addEventListener("click", () => {
+    sidebarEl?.classList.add("open");
+    sidebarBackdrop?.classList.add("open");
+});
+
+document.getElementById("sidebar-close-btn")?.addEventListener("click", closeMobileSidebar);
+sidebarBackdrop?.addEventListener("click", closeMobileSidebar);
 
 tabButtons.forEach(btn => {
     btn.addEventListener("click", () => {
@@ -22,6 +37,8 @@ tabButtons.forEach(btn => {
                 p.classList.add("hidden");
             }
         });
+
+        closeMobileSidebar();
     });
 });
 
@@ -771,6 +788,7 @@ function renderChecklistTable(filter = "ALL") {
         groupMap[chk.category].push(chk);
     });
 
+    let globalIdx = 1;
     groups.forEach(cat => {
         const items = groupMap[cat];
         const passCount = items.filter(i => i.status === "PASS").length;
@@ -785,14 +803,13 @@ function renderChecklistTable(filter = "ALL") {
             const pillClass = chk.status === "PASS" ? "pill-ok" : (chk.status === "WARN" ? "pill-warn" : "pill-bad");
             rowsHtml += `
                 <div class="checklist-item-row">
+                    <div class="checklist-row-num">#${globalIdx++}</div>
                     <div><span class="pill ${pillClass}" style="margin-left:0; padding:4px 10px;">${chk.status}</span></div>
-                    <div>
-                        <div class="checklist-item-title">${escapeHtml(chk.particular)}</div>
-                        <div class="checklist-item-remark">${escapeHtml(chk.remark)}</div>
-                    </div>
+                    <div class="checklist-item-title">${escapeHtml(chk.particular)}</div>
                     <div class="checklist-data-chips">
                         ${formatChecklistValueChips(chk.value)}
                     </div>
+                    <div class="checklist-item-remark">${escapeHtml(chk.remark)}</div>
                 </div>
             `;
         });
@@ -805,6 +822,13 @@ function renderChecklistTable(filter = "ALL") {
                     ${warnCount ? `<span class="pill pill-warn">${warnCount} Warn</span>` : ""}
                     ${failCount ? `<span class="pill pill-bad">${failCount} Fail</span>` : ""}
                 </div>
+            </div>
+            <div class="checklist-col-headers">
+                <div>#</div>
+                <div>Status</div>
+                <div>Particular</div>
+                <div>Detected Value</div>
+                <div>Remark</div>
             </div>
             <div>${rowsHtml}</div>
         `;

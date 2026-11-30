@@ -69,61 +69,55 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
-/* Master Container */
-.app-container {
-    max-width: 1240px;
-    margin: 0 auto;
-    padding: 24px 24px 80px 24px;
+/* ========================================================
+   APP SHELL & LEFT SIDEBAR NAVIGATION
+   ======================================================== */
+.app-shell {
+    display: flex;
+    min-height: 100vh;
 }
 
-/* ========================================================
-   TOP BRAND HEADER (CLEAN WHITE)
-   ======================================================== */
-.top-brand-header {
+.sidebar {
+    width: 264px;
+    background: var(--bg-white);
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 200;
+    box-shadow: var(--shadow-sm);
+    transition: transform 0.25s ease;
+}
+
+.sidebar-header {
+    padding: 20px 18px 16px 18px;
+    border-bottom: 1px solid var(--border-light);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 16px 24px;
-    background: var(--bg-white);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    margin-bottom: 16px;
-    box-shadow: var(--shadow-sm);
-}
-
-.brand-logo-lockup {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    text-decoration: none;
-}
-
-.brand-logo-img {
-    height: 42px;
-    width: auto;
-    display: block;
 }
 
 .brand-suite-tag {
     display: flex;
     align-items: center;
     gap: 8px;
-    border-left: 1px solid var(--border-color);
-    padding-left: 16px;
 }
 
 .brand-suite-title {
-    font-weight: 700;
-    font-size: 15px;
-    color: var(--text-navy);
-    letter-spacing: -0.01em;
+    font-weight: 800;
+    font-size: 16px;
+    color: var(--text-navy-deep);
+    letter-spacing: -0.02em;
 }
 
 .brand-badge-pro {
     background: rgba(201, 29, 53, 0.08);
     border: 1px solid rgba(201, 29, 53, 0.25);
     color: var(--brand-red);
-    padding: 2px 8px;
+    padding: 2px 7px;
     font-size: 10px;
     font-weight: 700;
     border-radius: 4px;
@@ -131,10 +125,60 @@ body {
     font-family: var(--font-mono);
 }
 
-.header-meta-actions {
+.sidebar-section-label {
+    padding: 16px 18px 8px 18px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+}
+
+.nav-tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 12px;
+    flex: 1;
+    overflow-y: auto;
+}
+
+.tab-btn {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: var(--text-muted);
+    border: 1px solid transparent;
+    padding: 11px 14px;
+    border-radius: 8px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
+}
+
+.tab-btn:hover {
+    color: var(--text-navy-deep);
+    background: var(--bg-subtle);
+}
+
+.tab-btn.active {
+    color: var(--brand-red);
+    background: rgba(201, 29, 53, 0.06);
+    border-color: rgba(201, 29, 53, 0.22);
+    border-left: 3px solid var(--brand-red);
+    font-weight: 700;
+}
+
+.sidebar-footer {
+    padding: 14px 18px;
+    border-top: 1px solid var(--border-light);
 }
 
 .system-status {
@@ -155,61 +199,57 @@ body {
     box-shadow: 0 0 6px rgba(13, 148, 136, 0.4);
 }
 
-/* ========================================================
-   NAVIGATION TABS BAR
-   ======================================================== */
-.nav-tabs-wrapper {
+.mobile-topbar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
     background: var(--bg-white);
+    border-bottom: 1px solid var(--border-color);
+    position: sticky;
+    top: 0;
+    z-index: 150;
+}
+
+.mobile-menu-btn {
+    background: var(--bg-subtle);
     border: 1px solid var(--border-color);
-    border-radius: 10px;
-    padding: 6px;
-    margin-bottom: 30px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    box-shadow: var(--shadow-sm);
-}
-
-.nav-tabs-wrapper::-webkit-scrollbar {
-    height: 4px;
-}
-.nav-tabs-wrapper::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 2px;
-}
-
-.nav-tabs {
-    display: flex;
-    gap: 6px;
-    min-width: max-content;
-}
-
-.tab-btn {
-    background: transparent;
-    color: var(--text-muted);
-    border: 1px solid transparent;
-    padding: 10px 18px;
+    color: var(--text-navy-deep);
     border-radius: 6px;
+    padding: 7px 12px;
     font-family: var(--font-sans);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-    display: flex;
-    align-items: center;
-    gap: 8px;
 }
 
-.tab-btn:hover {
-    color: var(--text-navy);
-    background: var(--bg-subtle);
+.sidebar-close-btn {
+    display: none;
+    background: transparent;
+    border: none;
+    font-size: 18px;
+    color: var(--text-muted);
+    cursor: pointer;
 }
 
-.tab-btn.active {
-    color: var(--brand-red);
-    background: rgba(201, 29, 53, 0.06);
-    border-color: rgba(201, 29, 53, 0.2);
-    border-bottom: 2px solid var(--brand-red);
+.sidebar-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(22, 32, 45, 0.45);
+    z-index: 190;
+}
+
+.main-workspace {
+    margin-left: 264px;
+    flex: 1;
+    min-width: 0;
+    padding: 32px 36px 80px 36px;
+}
+
+.app-container {
+    max-width: 1120px;
+    margin: 0 auto;
 }
 
 /* ========================================================
@@ -670,11 +710,26 @@ tr:hover td {
     letter-spacing: -0.01em;
 }
 
+.checklist-col-headers {
+    display: grid;
+    grid-template-columns: 36px 86px 190px 1.3fr 1fr;
+    gap: 14px;
+    padding: 10px 20px;
+    background: #F1F5F9;
+    border-bottom: 1px solid var(--border-color);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+}
+
 .checklist-item-row {
     display: grid;
-    grid-template-columns: 95px 1fr 1.35fr;
-    gap: 16px;
-    padding: 16px 20px;
+    grid-template-columns: 36px 86px 190px 1.3fr 1fr;
+    gap: 14px;
+    padding: 14px 20px;
     border-bottom: 1px solid var(--border-light);
     align-items: start;
     transition: background 0.15s;
@@ -688,11 +743,19 @@ tr:hover td {
     background: #FAFCFE;
 }
 
+.checklist-row-num {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-dim);
+    padding-top: 3px;
+}
+
 .checklist-item-title {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
     color: var(--text-navy-deep);
-    margin-bottom: 4px;
+    line-height: 1.4;
 }
 
 .checklist-item-remark {
@@ -763,15 +826,32 @@ tr:hover td {
     display: none !important;
 }
 
-@media (max-width: 860px) {
-    .top-brand-header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 14px;
+@media (max-width: 960px) {
+    .sidebar {
+        transform: translateX(-100%);
     }
-    .header-meta-actions {
-        width: 100%;
-        justify-content: space-between;
+    .sidebar.open {
+        transform: translateX(0);
+    }
+    .sidebar-close-btn {
+        display: block;
+    }
+    .sidebar-backdrop.open {
+        display: block;
+    }
+    .mobile-topbar {
+        display: flex;
+    }
+    .main-workspace {
+        margin-left: 0;
+        padding: 20px 16px 70px 16px;
+    }
+    .checklist-col-headers {
+        display: none;
+    }
+    .checklist-item-row {
+        grid-template-columns: 1fr;
+        gap: 8px;
     }
     .video-preview-card {
         flex-direction: column;
@@ -779,9 +859,5 @@ tr:hover td {
     .video-thumb {
         width: 100%;
         height: 200px;
-    }
-    .checklist-item-row {
-        grid-template-columns: 1fr;
-        gap: 10px;
     }
 }
