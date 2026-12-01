@@ -1258,32 +1258,38 @@ def api_full_checklist_audit():
             checks.append(sc_item)
             site_checks_cache.append(sc_item)
     else:
-        # Domain Redirect Check (3 non-canonical variants + canonical target with HTTP status codes)
+        # Domain Redirect Check: https://domain.com, http://domain.com, http://www.domain.com, and naked domain.com
         variants = [
-            f"https://{root_domain}",
-            f"http://{root_domain}",
-            f"http://www.{root_domain}",
-            f"https://www.{root_domain}"
+            (f"https://{root_domain}", f"https://{root_domain}"),
+            (f"http://{root_domain}", f"http://{root_domain}"),
+            (f"http://www.{root_domain}", f"http://www.{root_domain}"),
+            (f"{root_domain}", f"http://{root_domain}"),
         ]
         redirect_ok = True
         redirect_notes = []
-        for v in variants:
+        cached_http_root = None
+        for label, req_url in variants:
             try:
-                r_v = requests.get(v, headers=HEADERS, timeout=4, allow_redirects=True)
+                if req_url == f"http://{root_domain}" and cached_http_root is not None:
+                    r_v = cached_http_root
+                else:
+                    r_v = requests.get(req_url, headers=HEADERS, timeout=4, allow_redirects=True)
+                    if req_url == f"http://{root_domain}":
+                        cached_http_root = r_v
                 codes = "->".join(str(h.status_code) for h in r_v.history)
                 chain = f"({codes}->{r_v.status_code})" if codes else f"({r_v.status_code})"
                 final_u = r_v.url.rstrip("/")
                 if not final_u.startswith("https://www.") or r_v.status_code != 200:
                     redirect_ok = False
-                redirect_notes.append(f"{v} {chain} -> {final_u}")
+                redirect_notes.append(f"{label} {chain} -> {final_u}")
             except Exception:
                 redirect_ok = False
-                redirect_notes.append(f"{v} -> Error")
+                redirect_notes.append(f"{label} -> Error")
         add_check(
             "Site-Level", "Domain Redirect Check",
             "PASS" if redirect_ok else "WARN",
             " | ".join(redirect_notes),
-            "All variants (https://, http://, http://www.) must 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
+            "All variants (https://, http://, http://www., domain.com) must 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
         )
 
         # robots.txt + HTTP status check of every declared Sitemap
