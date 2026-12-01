@@ -1212,7 +1212,7 @@ def api_full_checklist_audit():
     valid_langs = {x.lower() for x in cfg.get("allowed_html_langs", ["en", "en-us", "en-au", "en-in", "en-ca", "en-gb"])}
     allowed_img_exts = {f".{x.lower().lstrip('.')}" for x in cfg.get("allowed_image_formats", ["webp", "svg", "gif"])}
     max_eager = int(cfg.get("max_eager_images", 2))
-    req_hreflangs = [x.lower() for x in cfg.get("required_hreflangs", ["x-default", "en-us", "en-au", "en-ca", "en-gb"])]
+    req_hreflangs = [x.lower() for x in cfg.get("required_hreflangs", ["en", "en-au", "en-ca", "en-gb", "en-in", "en-us"])]
     og_required = cfg.get("required_og_tags", [
         "og:type", "og:site_name", "og:logo", "og:title", "og:description",
         "og:locale", "og:url", "og:image", "og:image:secure_url",
@@ -1258,10 +1258,10 @@ def api_full_checklist_audit():
             checks.append(sc_item)
             site_checks_cache.append(sc_item)
     else:
-        # Domain Redirect Check
+        # Domain Redirect Check (3 non-canonical variants + canonical target with HTTP status codes)
         variants = [
-            f"http://{root_domain}",
             f"https://{root_domain}",
+            f"http://{root_domain}",
             f"http://www.{root_domain}",
             f"https://www.{root_domain}"
         ]
@@ -1269,11 +1269,13 @@ def api_full_checklist_audit():
         redirect_notes = []
         for v in variants:
             try:
-                r_v = requests.head(v, headers=HEADERS, timeout=4, allow_redirects=True)
+                r_v = requests.get(v, headers=HEADERS, timeout=4, allow_redirects=True)
+                codes = "->".join(str(h.status_code) for h in r_v.history)
+                chain = f"({codes}->{r_v.status_code})" if codes else f"({r_v.status_code})"
                 final_u = r_v.url.rstrip("/")
-                if not final_u.startswith("https://www."):
+                if not final_u.startswith("https://www.") or r_v.status_code != 200:
                     redirect_ok = False
-                redirect_notes.append(f"{v} -> {final_u}")
+                redirect_notes.append(f"{v} {chain} -> {final_u}")
             except Exception:
                 redirect_ok = False
                 redirect_notes.append(f"{v} -> Error")
@@ -1281,31 +1283,61 @@ def api_full_checklist_audit():
             "Site-Level", "Domain Redirect Check",
             "PASS" if redirect_ok else "WARN",
             " | ".join(redirect_notes),
-            "All variants should 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
+            "All variants (https://, http://, http://www.) must 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
         )
 
-        # robots.txt
+        # robots.txt + HTTP status check of every declared Sitemap
         try:
             r_rob = requests.get(f"{base_origin}/robots.txt", headers=HEADERS, timeout=5)
             if r_rob.status_code == 200:
                 lines_rob = [ln.strip() for ln in r_rob.text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
                 allows = sum(1 for ln in lines_rob if ln.lower().startswith("allow:"))
                 disallows = sum(1 for ln in lines_rob if ln.lower().startswith("disallow:"))
-                sitemaps_rob = [ln for ln in lines_rob if ln.lower().startswith("sitemap:")]
-                add_check("Site-Level", "robots.txt", "PASS" if sitemaps_rob else "WARN",
-                          f"HTTP 200 OK | Allow: {allows} | Disallow: {disallows} | Sitemap: {', '.join(sitemaps_rob) or 'Missing'}",
-                          "Verify Allow/Disallow directives & XML sitemap in Search Console" if sitemaps_rob else "robots.txt found, but XML Sitemap line is missing")
+                sitemap_urls_rob = [ln.split(":", 1)[1].strip() for ln in lines_rob if ln.lower().startswith("sitemap:")]
+                sm_statuses = []
+                all_sm_ok = len(sitemap_urls_rob) > 0
+                for sm_u in sitemap_urls_rob[:8]:
+                    try:
+                        r_s = requests.head(sm_u, headers=HEADERS, timeout=4, allow_redirects=True)
+                        if r_s.status_code == 405:
+                            r_s = requests.get(sm_u, headers=HEADERS, timeout=4)
+                        if r_s.status_code != 200:
+                            all_sm_ok = False
+                        sm_statuses.append(f"{sm_u} [HTTP {r_s.status_code}]")
+                    except Exception:
+                        all_sm_ok = False
+                        sm_statuses.append(f"{sm_u} [Error]")
+                rob_status = "PASS" if (sitemap_urls_rob and all_sm_ok) else ("WARN" if sitemap_urls_rob else "WARN")
+                if sitemap_urls_rob and not all_sm_ok:
+                    rob_status = "FAIL"
+                add_check("Site-Level", "robots.txt", rob_status,
+                          f"HTTP 200 OK | Allow: {allows} | Disallow: {disallows} | Sitemaps: {' | '.join(sm_statuses) or 'Missing'}",
+                          "All declared sitemaps returned 200 OK" if all_sm_ok else "Check missing or non-200 sitemaps in robots.txt")
             else:
                 add_check("Site-Level", "robots.txt", "FAIL", f"HTTP {r_rob.status_code}", "robots.txt did not return 200 OK")
         except Exception:
             add_check("Site-Level", "robots.txt", "FAIL", "Error", "Could not fetch robots.txt")
 
-        # sitemap.xml
+        # sitemap.xml + HTTP status check of all sub-sitemaps
         try:
             r_sm = requests.get(f"{base_origin}/sitemap.xml", headers=HEADERS, timeout=5)
             if r_sm.status_code == 200 and ("<urlset" in r_sm.text or "<sitemapindex" in r_sm.text):
                 is_index = "<sitemapindex" in r_sm.text
-                sub_locs = re.findall(r"<loc>(.*?)</loc>", r_sm.text)[:8] if is_index else []
+                sub_locs = re.findall(r"<loc>(.*?)</loc>", r_sm.text)[:10] if is_index else []
+                sub_statuses = []
+                sub_all_ok = True
+                for sl in sub_locs:
+                    try:
+                        r_sub = requests.head(sl.strip(), headers=HEADERS, timeout=4, allow_redirects=True)
+                        if r_sub.status_code == 405:
+                            r_sub = requests.get(sl.strip(), headers=HEADERS, timeout=4)
+                        if r_sub.status_code != 200:
+                            sub_all_ok = False
+                        sub_statuses.append(f"{sl.strip()} [HTTP {r_sub.status_code}]")
+                    except Exception:
+                        sub_all_ok = False
+                        sub_statuses.append(f"{sl.strip()} [Error]")
+
                 lastmods = re.findall(r"<lastmod>(.*?)</lastmod>", r_sm.text)
                 latest = lastmods[0] if lastmods else "No <lastmod> tag"
                 stale_note = ""
@@ -1319,10 +1351,11 @@ def api_full_checklist_audit():
                             stale_note = f" ({age_days}d old > 45d limit!)"
                     except Exception:
                         pass
-                sm_val = f"{'SitemapIndex' if is_index else 'UrlSet'} | Latest: {latest}{stale_note}"
-                if sub_locs:
-                    sm_val += f" | Sub-sitemaps: {', '.join(sub_locs[:5])}"
-                add_check("Site-Level", "sitemap.xml", "PASS" if (lastmods and not is_stale) else "WARN",
+                sm_val = f"HTTP 200 OK ({'SitemapIndex' if is_index else 'UrlSet'}) | Latest: {latest}{stale_note}"
+                if sub_statuses:
+                    sm_val += f" | Sub-sitemaps: {' | '.join(sub_statuses)}"
+                sm_status = "FAIL" if not sub_all_ok else ("PASS" if (lastmods and not is_stale) else "WARN")
+                add_check("Site-Level", "sitemap.xml", sm_status,
                           sm_val, "Segregate Main, Blogs, Infographics, Projects, Misc; update every 45 days (YYYY-MM-DDTHH:MM:SSZ)")
             else:
                 add_check("Site-Level", "sitemap.xml", "FAIL", f"HTTP {r_sm.status_code}", "sitemap.xml missing or invalid")
@@ -1546,7 +1579,6 @@ def api_full_checklist_audit():
               apple_title.get("content", "") if apple_title else "Missing", "Recommended for iOS home screen")
 
     apple_icons = soup.find_all("link", rel=lambda r: r and "apple-touch-icon" in r)
-    req_sizes = {"57x57", "72x72", "76x76", "114x114", "120x120", "144x144", "152x152", "180x180"}
     found_sizes = {ic.get("sizes", "").lower() for ic in apple_icons if ic.get("sizes")}
     missing_sizes = sorted(req_sizes - found_sizes)
     add_check("Icons & UI", "Apple Touch Icons", "PASS" if not missing_sizes else ("WARN" if apple_icons else "FAIL"),
@@ -1567,12 +1599,31 @@ def api_full_checklist_audit():
               f"H1 ({len(h1s)}): {', '.join(h1s) or 'None'} | H2 ({len(h2s)})",
               f"Links inside headings: {', '.join(links_in_headings)}" if links_in_headings else ("Must have exactly 1 H1" if len(h1s) != 1 else "Clean heading structure (no links in headings)"))
 
-    # Build body-only soup (excluding <header>, <nav>, <footer>) so header/footer links & logos aren't counted
+    # Build body-only soup (excluding <header>, <nav>, <footer>, and "Our Blog" / "Latest Blog" widget sections)
     soup_body = BeautifulSoup(raw_html, "html.parser")
     for chrome_tag in soup_body(["header", "nav", "footer", "script", "style", "noscript"]):
         chrome_tag.decompose()
 
-    # Images (4 separate checks on main body content, excl. header/nav/footer)
+    is_blog_page = "/blog" in parsed.path.lower()
+    if not is_blog_page:
+        blog_widget_re = re.compile(r"(our[-_\s]?blog|latest[-_\s]?blog|recent[-_\s]?blog|latest[-_\s]?post|recent[-_\s]?post|from[-_\s]?the[-_\s]?blog|blog[-_\s]?section|blog[-_\s]?slider)", re.I)
+        to_remove = []
+        for el in soup_body.find_all(["section", "aside", "div"]):
+            if not el.attrs:
+                continue
+            attr_str = " ".join(el.get("class", [])) + " " + str(el.get("id", ""))
+            if blog_widget_re.search(attr_str):
+                to_remove.append(el)
+                continue
+            # Also check if a direct/near section heading says "Our Blog" / "Latest Blog"
+            heading = el.find(["h2", "h3", "h4"], recursive=True)
+            if heading and el.name == "section" and blog_widget_re.search(heading.get_text(" ", strip=True)):
+                to_remove.append(el)
+        for el in to_remove:
+            if el.parent is not None:
+                el.decompose()
+
+    # Images (4 separate checks on main body content, excl. header/nav/footer/blog widgets)
     imgs = soup_body.find_all("img")
     miss_alt_imgs = [i.get("src", "[no-src]") for i in imgs if not (i.get("alt") or "").strip()]
     miss_dim_imgs = [i.get("src", "[no-src]") for i in imgs if not i.get("width") or not i.get("height")]
@@ -1603,7 +1654,7 @@ def api_full_checklist_audit():
               f"Disallowed found: {len(bad_fmt_imgs)} | Files: {', '.join(bad_fmt_imgs[:8]) or 'All allowed formats'}",
               f"Only {', '.join(sorted(allowed_img_exts))} are permissible")
 
-    # Anchors (on body content, excl. header/nav/footer)
+    # Anchors (on body content, excl. header/nav/footer/blog widgets)
     anchors = soup_body.find_all("a", href=True)
     miss_a_list = []
     dup_a_list = []
@@ -1622,13 +1673,13 @@ def api_full_checklist_audit():
     add_check("Content & Media", "Anchor Texts & Title Attribute (Body)",
               "PASS" if (not miss_a_list and not dup_a_list and not hash_a_list) else "WARN",
               f"Body Links: {len(anchors)} | Missing title ({len(miss_a_list)}): {', '.join(miss_a_list[:6]) or 'None'} | Duplicate ({len(dup_a_list)}): {', '.join(dup_a_list[:4]) or 'None'} | # Links ({len(hash_a_list)}): {', '.join(hash_a_list[:4]) or 'None'}",
-              "Every anchor (excl. header/footer) must have a descriptive title != anchor text, and avoid empty # or /# links")
+              "Every anchor (excl. header/footer/blog widget) must have a descriptive title != anchor text, and avoid empty # or /# links")
 
     miss_alt = len(miss_alt_imgs)
     miss_dim = len(miss_dim_imgs)
     miss_a_title = len(miss_a_list)
 
-    # --- 5. ACCESSIBILITY, INTERNAL LINKING & CONTENT (EXCL. HEADER/FOOTER) ---
+    # --- 5. ACCESSIBILITY, INTERNAL LINKING & CONTENT (EXCL. HEADER/FOOTER/BLOG WIDGETS) ---
     buttons = soup_body.find_all("button")
     btns_missing_aria = [b.get_text(strip=True) or "[icon-button]" for b in buttons if not (b.get("aria-label") or b.get("aria-labelledby") or b.get_text(strip=True))]
     icon_links_missing_aria = [a.get("href", "") for a in anchors if not a.get_text(strip=True) and not (a.get("aria-label") or a.get("aria-labelledby") or a.get("title"))]
@@ -1638,7 +1689,7 @@ def api_full_checklist_audit():
               f"Body buttons: {len(buttons)} | Missing aria-label on icon/empty elements: {aria_issues}",
               "Add aria-label to icon-only buttons and links for accessibility" if aria_issues else "All body interactive elements have accessible labels")
 
-    # Internal Linking check (Body only, excl. header/nav/footer)
+    # Internal Linking check (Body only, excl. header/nav/footer/blog widgets)
     internal_links = []
     external_links = []
     for a in anchors:
@@ -1652,37 +1703,60 @@ def api_full_checklist_audit():
             external_links.append(abs_h)
     add_check("Content & Media", "Internal Linking (Body only)",
               "PASS" if len(internal_links) >= 3 else "WARN",
-              f"Body Internal: {len(set(internal_links))} unique ({len(internal_links)} total) | External: {len(set(external_links))} (excl. header/footer)",
+              f"Body Internal: {len(set(internal_links))} unique ({len(internal_links)} total) | External: {len(set(external_links))} (excl. header/footer/blog widgets)",
               "Ensure strong two-way internal linking in main page body" if len(internal_links) < 3 else "Good body internal link presence; verify two-way linking")
 
-    # Content Word Count check (Body only, excl. header/nav/footer)
+    # Content Word Count check (Body only)
     visible_text = " ".join(soup_body.get_text(separator=" ").split())
     word_count = len(visible_text.split())
     add_check("Content & Quality", "Page Content & Word Count (Body)",
               "PASS" if word_count >= 300 else "WARN",
-              f"{word_count} words extracted (excl. header/footer)",
+              f"{word_count} words extracted (excl. header/footer/blog widgets)",
               "Thin content (<300 words); consider adding more descriptive copy" if word_count < 300 else "Good body content depth (>=300 words)")
 
-    # Grammar & Spelling check (LanguageTool Free Public API on first 1500 chars of body)
+    # Grammar & Spelling check (clean block extraction + false-positive filter)
     grammar_issues = []
     try:
-        sample_text = visible_text[:1500]
+        blocks = []
+        for blk in soup_body.find_all(["p", "h1", "h2", "h3", "h4", "li"]):
+            txt = " ".join(blk.get_text(separator=" ").split())
+            if len(txt.split()) >= 3:
+                if txt[-1] not in ".!?":
+                    txt += "."
+                blocks.append(txt)
+        clean_prose = " ".join(blocks)
+        sample_text = clean_prose[:2000] if len(clean_prose) > 40 else visible_text[:1500]
         if len(sample_text) > 30:
             lt_resp = requests.post(
                 "https://api.languagetool.org/v2/check",
-                data={"text": sample_text, "language": "en-US"},
+                data={
+                    "text": sample_text,
+                    "language": "en-US",
+                    "disabledRules": "WHITESPACE_RULE,UPPERCASE_SENTENCE_START,EN_QUOTES,COMMA_PARENTHESIS_WHITESPACE,SENTENCE_WHITESPACE,PUNCTUATION_PARAGRAPH_END"
+                },
                 timeout=4
             )
             if lt_resp.status_code == 200:
                 matches = lt_resp.json().get("matches", [])
-                for m in matches[:8]:
-                    ctx = m.get("context", {}).get("text", "")
+                for m in matches:
+                    ctx_obj = m.get("context", {})
+                    ctx_txt = ctx_obj.get("text", "")
+                    off = ctx_obj.get("offset", 0)
+                    ln = ctx_obj.get("length", 0)
+                    flagged_word = ctx_txt[off:off + ln].strip()
+                    # Skip uppercase acronyms (CAD, BIM, FEA) or tokens with digits/URLs
+                    if not flagged_word or flagged_word.isupper() or any(c.isdigit() for c in flagged_word) or "." in flagged_word:
+                        continue
+                    reps = [r.get("value") for r in m.get("replacements", [])[:2] if r.get("value")]
+                    sugg = f" -> {', '.join(reps)}" if reps else ""
                     msg = m.get("shortMessage") or m.get("message", "Issue")
-                    grammar_issues.append(f"{msg} ('{ctx.strip()[:45]}')")
+                    grammar_issues.append(f"\"{flagged_word}\"{sugg} [{msg}] in: \"...{ctx_txt.strip()[:55]}...\"")
+                    if len(grammar_issues) >= 8:
+                        break
                 add_check("Content & Quality", "Grammar & Spelling Check (Body)",
                           "PASS" if not grammar_issues else "WARN",
-                          f"{len(matches)} issue(s) in sample | {'; '.join(grammar_issues[:4]) or 'No issues found'}",
-                          "Review flagged spelling/grammar items" if grammar_issues else "No grammar or spelling mistakes detected in body sample")
+                          f"{len(grammar_issues)} verified issue(s) | {' | '.join(grammar_issues) if grammar_issues else 'No mistakes found in extracted page copy'}",
+                          "Review exact flagged word & context above" if grammar_issues else "No grammar or spelling mistakes detected in body copy")
             else:
                 add_check("Content & Quality", "Grammar & Spelling Check (Body)", "WARN", "API rate-limited", "Could not run LanguageTool check right now")
     except Exception:

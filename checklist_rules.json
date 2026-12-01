@@ -6,7 +6,7 @@
   "allowed_html_langs": ["en", "en-us", "en-au", "en-in", "en-ca", "en-gb"],
   "allowed_image_formats": ["webp", "svg", "gif"],
   "max_eager_images": 2,
-  "required_hreflangs": ["x-default", "en-us", "en-au", "en-ca", "en-gb"],
+  "required_hreflangs": ["en", "en-au", "en-ca", "en-gb", "en-in", "en-us"],
   "required_og_tags": [
     "og:type",
     "og:site_name",
