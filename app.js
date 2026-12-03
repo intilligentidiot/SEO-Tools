@@ -751,16 +751,16 @@ if (checklistInputEl && checklistCountEl) {
 
 function formatChecklistValueChips(rawVal) {
     if (!rawVal) return `<div class="checklist-data-chip">—</div>`;
-    const parts = String(rawVal).split(" | ").map(s => s.trim()).filter(Boolean);
+    const parts = String(rawVal).split(/\n|\s+\|\s+/).map(s => s.trim()).filter(Boolean);
     if (parts.length <= 1 && rawVal.length <= 160) {
         return `<div class="checklist-data-chip">${escapeHtml(rawVal)}</div>`;
     }
-    if (parts.length <= 3) {
+    if (parts.length <= 4) {
         return parts.map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
     }
-    const preview = parts.slice(0, 2).map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
-    const rest = parts.slice(2).map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
-    return `${preview}<details class="checklist-details-toggle"><summary>Show ${parts.length - 2} more items</summary><div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">${rest}</div></details>`;
+    const preview = parts.slice(0, 3).map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
+    const rest = parts.slice(3).map(p => `<div class="checklist-data-chip">${escapeHtml(p)}</div>`).join("");
+    return `${preview}<details class="checklist-details-toggle"><summary>Show ${parts.length - 3} more lines</summary><div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">${rest}</div></details>`;
 }
 
 function renderChecklistTable(filter = "ALL") {

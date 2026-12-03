@@ -29,6 +29,31 @@ try:
 except ImportError:
     pypdf = None
 
+try:
+    from spellchecker import SpellChecker
+except ImportError:
+    SpellChecker = None
+
+_SPELL_CHECKER = None
+def _get_spell_checker():
+    global _SPELL_CHECKER
+    if _SPELL_CHECKER is None and SpellChecker is not None:
+        sc = SpellChecker()
+        sc.word_frequency.load_words([
+            "cad", "bim", "fea", "cfd", "hvac", "cnc", "oem", "webp", "svg", "api",
+            "seo", "faq", "faqs", "pdf", "pdfs", "dwg", "dxf", "igs", "iges", "stp",
+            "solidworks", "autocad", "revit", "navisworks", "ansys", "catia", "creo",
+            "inventor", "tekla", "sheetmetal", "modelling", "modelled", "modeller",
+            "colour", "colours", "customised", "optimise", "optimised", "optimisation",
+            "centre", "centres", "aluminium", "millimetre", "millimetres", "ecommerce",
+            "b2b", "saas", "roi", "ui", "ux", "html", "css", "json", "xml", "url", "urls",
+            "viewport", "hreflang", "canonical", "noindex", "nofollow", "robots", "sitemap",
+            "sitemaps", "backlink", "backlinks", "wireframe", "prototyping", "deliverables",
+            "teslamechanicaldesigns", "teslacad", "teslacadservices"
+        ])
+        _SPELL_CHECKER = sc
+    return _SPELL_CHECKER
+
 app = Flask(__name__, static_folder="../public", static_url_path="")
 CORS(app)
 
@@ -1258,11 +1283,11 @@ def api_full_checklist_audit():
             checks.append(sc_item)
             site_checks_cache.append(sc_item)
     else:
-        # Domain Redirect Check: https://domain.com, http://domain.com, http://www.domain.com, and naked domain.com
+        # Domain Redirect Check: http://www.domain.com, https://domain.com, http://domain.com, and domain.com
         variants = [
+            (f"http://www.{root_domain}", f"http://www.{root_domain}"),
             (f"https://{root_domain}", f"https://{root_domain}"),
             (f"http://{root_domain}", f"http://{root_domain}"),
-            (f"http://www.{root_domain}", f"http://www.{root_domain}"),
             (f"{root_domain}", f"http://{root_domain}"),
         ]
         redirect_ok = True
@@ -1422,9 +1447,10 @@ def api_full_checklist_audit():
 
     # Preload
     preloads = soup.find_all("link", rel=lambda r: r and "preload" in r)
-    add_check("Critical <head>", "Viewport Image Preload", "PASS" if preloads else "WARN",
-              f"{len(preloads)} found | {', '.join(p.get('href', '') for p in preloads[:5]) or 'None'}",
-              "Preload largest viewport image for better LCP")
+    preload_lines = "\n".join(p.get("href", "") for p in preloads[:8] if p.get("href"))
+    add_check("Critical <head>", "Preload", "PASS" if preloads else "WARN",
+              f"{len(preloads)} found" + (f"\n{preload_lines}" if preload_lines else ""),
+              "Preload largest viewport image / fonts for better LCP")
 
     # Viewport
     vp = soup.find("meta", attrs={"name": re.compile("^viewport$", re.I)})
@@ -1596,14 +1622,33 @@ def api_full_checklist_audit():
     add_check("Icons & UI", "Theme Color", "PASS" if tc_val else "WARN",
               tc_val or "Missing", "Should match primary brand hex color")
 
-    # Headings
-    h1s = [h.get_text(strip=True) for h in soup.find_all("h1")]
-    h2s = [h.get_text(strip=True) for h in soup.find_all("h2")]
-    links_in_headings = [h.get_text(strip=True) for h in soup.find_all(["h1", "h2", "h3", "h4"]) if h.find("a")]
+    # Headings (H1, H2, H3, H4 + sequential check + no links inside headings)
+    h1s = [h.get_text(" ", strip=True) for h in soup.find_all("h1")]
+    h2s = [h.get_text(" ", strip=True) for h in soup.find_all("h2")]
+    h3s = [h.get_text(" ", strip=True) for h in soup.find_all("h3")]
+    h4s = [h.get_text(" ", strip=True) for h in soup.find_all("h4")]
+    links_in_headings = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2", "h3", "h4"]) if h.find("a")]
+    heading_seq_ok = (len(h1s) == 1) and not (len(h3s) > 0 and len(h2s) == 0) and not (len(h4s) > 0 and len(h3s) == 0)
+    heading_lines = [
+        f"H1 ({len(h1s)}): " + (" | ".join(h1s) if h1s else "None"),
+        f"H2 ({len(h2s)}): " + (" | ".join(h2s[:8]) if h2s else "None"),
+        f"H3 ({len(h3s)}): " + (" | ".join(h3s[:8]) if h3s else "None"),
+    ]
+    if h4s:
+        heading_lines.append(f"H4 ({len(h4s)}): " + " | ".join(h4s[:6]))
+
+    heading_remark = "Clean sequential heading structure (no links in headings)"
+    if links_in_headings:
+        heading_remark = "Links inside headings found:\n" + "\n".join(links_in_headings[:5])
+    elif len(h1s) != 1:
+        heading_remark = f"Must have exactly 1 H1 (found {len(h1s)})"
+    elif not heading_seq_ok:
+        heading_remark = "Heading hierarchy skips a level (e.g. H3 without H2)"
+
     add_check("Content & Media", "H1 & Heading Hierarchy",
-              "PASS" if len(h1s) == 1 and not links_in_headings else "WARN",
-              f"H1 ({len(h1s)}): {', '.join(h1s) or 'None'} | H2 ({len(h2s)})",
-              f"Links inside headings: {', '.join(links_in_headings)}" if links_in_headings else ("Must have exactly 1 H1" if len(h1s) != 1 else "Clean heading structure (no links in headings)"))
+              "PASS" if (heading_seq_ok and not links_in_headings) else "WARN",
+              "\n".join(heading_lines),
+              heading_remark)
 
     # Build body-only soup (excluding <header>, <nav>, <footer>, and "Our Blog" / "Latest Blog" widget sections)
     soup_body = BeautifulSoup(raw_html, "html.parser")
@@ -1621,7 +1666,6 @@ def api_full_checklist_audit():
             if blog_widget_re.search(attr_str):
                 to_remove.append(el)
                 continue
-            # Also check if a direct/near section heading says "Our Blog" / "Latest Blog"
             heading = el.find(["h2", "h3", "h4"], recursive=True)
             if heading and el.name == "section" and blog_widget_re.search(heading.get_text(" ", strip=True)):
                 to_remove.append(el)
@@ -1633,34 +1677,66 @@ def api_full_checklist_audit():
     imgs = soup_body.find_all("img")
     miss_alt_imgs = [i.get("src", "[no-src]") for i in imgs if not (i.get("alt") or "").strip()]
     miss_dim_imgs = [i.get("src", "[no-src]") for i in imgs if not i.get("width") or not i.get("height")]
-    eager_imgs = [i.get("src", "[no-src]") for i in imgs if (i.get("loading") or "eager").lower() == "eager"]
+    eager_imgs = [i.get("src", "[no-src]") for i in imgs if (i.get("loading") or "").lower() == "eager"]
     bad_fmt_imgs = [
         i.get("src", "[no-src]") for i in imgs
         if urlparse(i.get("src", "")).path.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"))
         and not any(urlparse(i.get("src", "")).path.lower().endswith(ext) for ext in allowed_img_exts)
     ]
 
+    alt_val_lines = [f"{len(imgs) - len(miss_alt_imgs)}/{len(imgs)} have alt (excl. header/footer)"]
+    if miss_alt_imgs:
+        alt_val_lines.append("Missing Alt:")
+        alt_val_lines.extend(miss_alt_imgs[:12])
     add_check("Content & Media", "Image Alts & Title (Body)",
               "PASS" if len(miss_alt_imgs) == 0 else "FAIL",
-              f"{len(imgs) - len(miss_alt_imgs)}/{len(imgs)} have alt (excl. header/footer) | Missing: {', '.join(miss_alt_imgs[:8]) or 'None'}",
+              "\n".join(alt_val_lines),
               "Every body image must have a descriptive alt attribute")
 
-    add_check("Content & Media", "Image Loading (lazy/eager)",
-              "PASS" if len(eager_imgs) <= max_eager else "WARN",
-              f"Eager: {len(eager_imgs)} (max {max_eager}) | Lazy: {len(imgs) - len(eager_imgs)} | Eager URLs: {', '.join(eager_imgs[:5]) or 'None'}",
-              f"Use eager ONLY for above-the-fold images (max {max_eager}); rest must be loading='lazy'")
+    # Image Loading: if page has images, require at least 1 eager (above-the-fold) and <= max_eager
+    if len(imgs) == 0:
+        load_status = "PASS"
+        load_remark = "No body images found"
+    elif len(eager_imgs) == 0:
+        load_status = "WARN"
+        load_remark = f"0 eager images found! Above-the-fold hero image must use loading='eager' (1–{max_eager} eager, rest lazy)"
+    elif len(eager_imgs) > max_eager:
+        load_status = "WARN"
+        load_remark = f"Too many eager images ({len(eager_imgs)} > max {max_eager}); use loading='lazy' below the fold"
+    else:
+        load_status = "PASS"
+        load_remark = f"Good: {len(eager_imgs)} eager above-the-fold image(s) and {len(imgs) - len(eager_imgs)} lazy"
 
+    load_val_lines = [f"Eager: {len(eager_imgs)} (target 1–{max_eager}) | Lazy / Default: {len(imgs) - len(eager_imgs)}"]
+    if eager_imgs:
+        load_val_lines.append("Eager URLs:")
+        load_val_lines.extend(eager_imgs[:8])
+    add_check("Content & Media", "Image Loading (lazy/eager)",
+              load_status,
+              "\n".join(load_val_lines),
+              load_remark)
+
+    dim_val_lines = [f"{len(imgs) - len(miss_dim_imgs)}/{len(imgs)} have WxH (excl. header/footer)"]
+    if miss_dim_imgs:
+        dim_val_lines.append("Missing Width/Height:")
+        dim_val_lines.extend(miss_dim_imgs[:12])
     add_check("Content & Media", "Explicit Image Size (width/height)",
               "PASS" if len(miss_dim_imgs) == 0 else "FAIL",
-              f"{len(imgs) - len(miss_dim_imgs)}/{len(imgs)} have WxH (excl. header/footer) | Missing: {', '.join(miss_dim_imgs[:8]) or 'None'}",
+              "\n".join(dim_val_lines),
               "Every image must have explicit width and height for page speed (CLS)")
 
+    fmt_val_lines = [f"Disallowed formats found: {len(bad_fmt_imgs)}"]
+    if bad_fmt_imgs:
+        fmt_val_lines.append("Files to convert:")
+        fmt_val_lines.extend(bad_fmt_imgs[:12])
+    else:
+        fmt_val_lines.append("All body images use allowed formats")
     add_check("Content & Media", "Image Format (WEBP/SVG/GIF only)",
               "PASS" if len(bad_fmt_imgs) == 0 else "FAIL",
-              f"Disallowed found: {len(bad_fmt_imgs)} | Files: {', '.join(bad_fmt_imgs[:8]) or 'All allowed formats'}",
+              "\n".join(fmt_val_lines),
               f"Only {', '.join(sorted(allowed_img_exts))} are permissible")
 
-    # Anchors (on body content, excl. header/nav/footer/blog widgets)
+    # Anchors (on body content, excl. header/nav/footer/blog widgets) — separate lines
     anchors = soup_body.find_all("a", href=True)
     miss_a_list = []
     dup_a_list = []
@@ -1670,15 +1746,20 @@ def api_full_checklist_audit():
         a_text = a.get_text(strip=True)
         a_title = (a.get("title") or "").strip()
         if a_href == "#" or a_href == "/#" or a_href.startswith("#"):
-            hash_a_list.append(f"{a_href} ('{a_text[:20] or 'no-text'}')")
+            hash_a_list.append(f"[# Link] {a_href} ('{a_text[:25] or 'no-text'}')")
         if not a_title:
-            miss_a_list.append(f"{a_href[:45]} ('{a_text[:20] or 'no-text'}')")
+            miss_a_list.append(f"[Missing Title] {a_href[:60]} ('{a_text[:25] or 'no-text'}')")
         elif a_title.lower() == a_text.lower():
-            dup_a_list.append(f"{a_href[:45]} (title=='{a_text[:20]}')")
+            dup_a_list.append(f"[Duplicate Title] {a_href[:60]} (title=='{a_text[:25]}')")
+
+    anchor_val_lines = [f"Body Links Audited: {len(anchors)} | Missing Title: {len(miss_a_list)} | Duplicate Title: {len(dup_a_list)} | # Links: {len(hash_a_list)}"]
+    anchor_val_lines.extend(miss_a_list[:10])
+    anchor_val_lines.extend(dup_a_list[:8])
+    anchor_val_lines.extend(hash_a_list[:6])
 
     add_check("Content & Media", "Anchor Texts & Title Attribute (Body)",
               "PASS" if (not miss_a_list and not dup_a_list and not hash_a_list) else "WARN",
-              f"Body Links: {len(anchors)} | Missing title ({len(miss_a_list)}): {', '.join(miss_a_list[:6]) or 'None'} | Duplicate ({len(dup_a_list)}): {', '.join(dup_a_list[:4]) or 'None'} | # Links ({len(hash_a_list)}): {', '.join(hash_a_list[:4]) or 'None'}",
+              "\n".join(anchor_val_lines),
               "Every anchor (excl. header/footer/blog widget) must have a descriptive title != anchor text, and avoid empty # or /# links")
 
     miss_alt = len(miss_alt_imgs)
@@ -1720,53 +1801,61 @@ def api_full_checklist_audit():
               f"{word_count} words extracted (excl. header/footer/blog widgets)",
               "Thin content (<300 words); consider adding more descriptive copy" if word_count < 300 else "Good body content depth (>=300 words)")
 
-    # Grammar & Spelling check (clean block extraction + false-positive filter)
+    # Grammar & Spelling check (Reliable offline pyspellchecker + deterministic grammar rules)
     grammar_issues = []
-    try:
-        blocks = []
-        for blk in soup_body.find_all(["p", "h1", "h2", "h3", "h4", "li"]):
-            txt = " ".join(blk.get_text(separator=" ").split())
-            if len(txt.split()) >= 3:
-                if txt[-1] not in ".!?":
-                    txt += "."
-                blocks.append(txt)
-        clean_prose = " ".join(blocks)
-        sample_text = clean_prose[:2000] if len(clean_prose) > 40 else visible_text[:1500]
-        if len(sample_text) > 30:
-            lt_resp = requests.post(
-                "https://api.languagetool.org/v2/check",
-                data={
-                    "text": sample_text,
-                    "language": "en-US",
-                    "disabledRules": "WHITESPACE_RULE,UPPERCASE_SENTENCE_START,EN_QUOTES,COMMA_PARENTHESIS_WHITESPACE,SENTENCE_WHITESPACE,PUNCTUATION_PARAGRAPH_END"
-                },
-                timeout=4
-            )
-            if lt_resp.status_code == 200:
-                matches = lt_resp.json().get("matches", [])
-                for m in matches:
-                    ctx_obj = m.get("context", {})
-                    ctx_txt = ctx_obj.get("text", "")
-                    off = ctx_obj.get("offset", 0)
-                    ln = ctx_obj.get("length", 0)
-                    flagged_word = ctx_txt[off:off + ln].strip()
-                    # Skip uppercase acronyms (CAD, BIM, FEA) or tokens with digits/URLs
-                    if not flagged_word or flagged_word.isupper() or any(c.isdigit() for c in flagged_word) or "." in flagged_word:
-                        continue
-                    reps = [r.get("value") for r in m.get("replacements", [])[:2] if r.get("value")]
-                    sugg = f" -> {', '.join(reps)}" if reps else ""
-                    msg = m.get("shortMessage") or m.get("message", "Issue")
-                    grammar_issues.append(f"\"{flagged_word}\"{sugg} [{msg}] in: \"...{ctx_txt.strip()[:55]}...\"")
-                    if len(grammar_issues) >= 8:
-                        break
-                add_check("Content & Quality", "Grammar & Spelling Check (Body)",
-                          "PASS" if not grammar_issues else "WARN",
-                          f"{len(grammar_issues)} verified issue(s) | {' | '.join(grammar_issues) if grammar_issues else 'No mistakes found in extracted page copy'}",
-                          "Review exact flagged word & context above" if grammar_issues else "No grammar or spelling mistakes detected in body copy")
-            else:
-                add_check("Content & Quality", "Grammar & Spelling Check (Body)", "WARN", "API rate-limited", "Could not run LanguageTool check right now")
-    except Exception:
-        add_check("Content & Quality", "Grammar & Spelling Check (Body)", "WARN", "Skipped (timeout)", "Grammar API timed out; check manually")
+    blocks = []
+    for blk in soup_body.find_all(["p", "h1", "h2", "h3", "h4", "li"]):
+        txt = " ".join(blk.get_text(separator=" ").split())
+        if len(txt.split()) >= 3:
+            blocks.append(txt)
+
+    # 1. Deterministic Grammar Checks
+    for sent in blocks:
+        # Repeated consecutive word (e.g., "the the", "and and")
+        for m in re.finditer(r"\b([a-z]{2,})\s+\1\b", sent, re.I):
+            grammar_issues.append(f"[Repeated Word] \"{m.group(0)}\" in: \"{sent[:75]}\"")
+        # Standalone lowercase 'i'
+        if re.search(r"\s+i\s+", sent):
+            grammar_issues.append(f"[Capitalization] lowercase \"i\" in: \"{sent[:75]}\"")
+
+    # 2. Offline Spellcheck via pyspellchecker (never rate-limits or times out)
+    sc = _get_spell_checker()
+    if sc is not None and blocks:
+        seen_typos = set()
+        for sent in blocks:
+            tokens = re.findall(r"\b[A-Za-z]{3,}\b", sent)
+            for idx_t, tok in enumerate(tokens):
+                # Skip uppercase acronyms (CAD, BIM, FEA) & capitalized proper nouns mid-sentence
+                if tok.isupper():
+                    continue
+                if idx_t > 0 and tok[0].isupper():
+                    continue
+                low = tok.lower()
+                if low in seen_typos:
+                    continue
+                if low in sc.unknown([low]):
+                    corr = sc.correction(low)
+                    if corr and corr != low:
+                        seen_typos.add(low)
+                        grammar_issues.append(f"[Spelling] \"{tok}\" -> \"{corr}\" in: \"{sent[:75]}\"")
+                if len(grammar_issues) >= 12:
+                    break
+            if len(grammar_issues) >= 12:
+                break
+
+    if sc is None and not grammar_issues:
+        add_check("Content & Quality", "Grammar & Spelling Check (Body)", "WARN",
+                  "Spellcheck engine unavailable", "Check spelling manually")
+    else:
+        g_val = f"{len(grammar_issues)} issue(s) found across {len(blocks)} content blocks"
+        if grammar_issues:
+            g_val += "\n" + "\n".join(grammar_issues[:10])
+        else:
+            g_val += "\nNo spelling or repeated-word mistakes detected"
+        add_check("Content & Quality", "Grammar & Spelling Check (Body)",
+                  "PASS" if not grammar_issues else "WARN",
+                  g_val,
+                  "Review flagged word & exact sentence from page above" if grammar_issues else "Clean spelling & basic grammar across body copy")
 
     passed = sum(1 for c in checks if c["status"] == "PASS")
     warned = sum(1 for c in checks if c["status"] == "WARN")

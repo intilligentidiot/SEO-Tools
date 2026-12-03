@@ -6,3 +6,4 @@ flask-cors>=3.0.10
 yt-dlp>=2024.3.10
 lxml>=4.9.0
 pypdf>=3.0.0
+pyspellchecker>=0.8.0
