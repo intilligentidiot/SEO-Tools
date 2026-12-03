@@ -763,6 +763,190 @@ function formatChecklistValueChips(rawVal) {
     return `${preview}<details class="checklist-details-toggle"><summary>Show ${parts.length - 3} more lines</summary><div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">${rest}</div></details>`;
 }
 
+function renderHeadingTreeValue(tree) {
+    if (!Array.isArray(tree) || tree.length === 0) {
+        return `<div class="checklist-data-chip">No headings (H1–H6) found</div>`;
+    }
+    const counts = { h1: 0, h2: 0, h3: 0, h4: 0, h5: 0, h6: 0 };
+    tree.forEach(h => { if (counts[h.tag] !== undefined) counts[h.tag]++; });
+    const summaryHtml = Object.entries(counts)
+        .filter(([t, c]) => c > 0 || t === "h1" || t === "h2" || t === "h3")
+        .map(([t, c]) => `<span class="heading-tree-count-pill"><span class="heading-tag-${t}">${t.toUpperCase()}</span>: ${c}</span>`)
+        .join("");
+    const nodesHtml = tree.map(h => {
+        const padPx = Math.max(0, (h.level || 1) - 1) * 18 + 4;
+        const linkFlag = h.has_link ? `<span class="heading-link-flag" title="Heading contains an <a> link">&lt;a&gt;</span>` : "";
+        return `
+            <div class="heading-tree-node" style="padding-left: ${padPx}px;">
+                <span class="heading-tag-badge heading-tag-${escapeHtml(h.tag)}">${escapeHtml(h.tag)}</span>
+                <span class="heading-node-text">${escapeHtml(h.text)}</span>
+                ${linkFlag}
+            </div>
+        `;
+    }).join("");
+    return `<div class="heading-tree-box"><div class="heading-tree-summary">${summaryHtml}</div>${nodesHtml}</div>`;
+}
+
+function mountSchemaInspector(mountEl, sv) {
+    if (!mountEl || !sv) return;
+    const groups = Array.isArray(sv.groups) ? sv.groups : [];
+    let selectedGroupIdx = null;
+    let selectedItemFilter = "ALL";
+    let collapsedItems = {};
+
+    const renderCounts = (errs, warns, items = null) => {
+        const errCls = errs > 0 ? "sv-count-err" : "";
+        const warnCls = warns > 0 ? "sv-count-warn" : "";
+        const itemsHtml = items !== null ? `<span>${items} ${items === 1 ? "ITEM" : "ITEMS"}</span>` : "";
+        return `<div class="sv-counts"><span class="${errCls}">${errs} ${errs === 1 ? "ERROR" : "ERRORS"}</span><span class="${warnCls}">${warns} ${warns === 1 ? "WARNING" : "WARNINGS"}</span>${itemsHtml}</div>`;
+    };
+
+    const render = () => {
+        if (selectedGroupIdx === null || !groups[selectedGroupIdx]) {
+            const typeOptions = groups.map((g, idx) => `<option value="${idx}">${escapeHtml(g.type)} (${g.item_count})</option>`).join("");
+            const quickSelect = groups.length > 0
+                ? `<select class="sv-select sv-quick-type-select" aria-label="Select schema to inspect"><option value="">Inspect Schema... ▾</option>${typeOptions}</select>`
+                : "";
+            const errBanner = sv.parse_errors > 0
+                ? `<div class="checklist-data-chip" style="border-color:#FECACA; background:#FEF2F2; color:#991B1B;">⚠️ ${sv.parse_errors} malformed JSON-LD script block(s) could not be parsed.</div>`
+                : "";
+            const cardsHtml = groups.length > 0
+                ? groups.map((g, idx) => `
+                    <button type="button" class="sv-type-card" data-sv-group-idx="${idx}">
+                        <span class="sv-type-name">${escapeHtml(g.type)}</span>
+                        <span class="sv-header-right">
+                            ${renderCounts(g.error_count || 0, g.warning_count || 0, g.item_count || 0)}
+                            <span style="color:#64748B; font-size:15px; line-height:1;">▾</span>
+                        </span>
+                    </button>
+                `).join("")
+                : `<div style="font-size:13px; color:#64748B; padding:6px 2px;">No JSON-LD structured data items detected on this page.</div>`;
+
+            mountEl.innerHTML = `
+                <div class="sv-container">
+                    <div class="sv-header">
+                        <div class="sv-title-left">
+                            <span class="sv-title">Detected</span>
+                            ${quickSelect}
+                        </div>
+                        <div class="sv-header-right">
+                            ${renderCounts(sv.total_errors || 0, sv.total_warnings || 0, sv.total_items || 0)}
+                        </div>
+                    </div>
+                    <div class="sv-list-body">
+                        ${errBanner}
+                        ${cardsHtml}
+                    </div>
+                </div>
+            `;
+
+            mountEl.querySelectorAll(".sv-type-card").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    selectedGroupIdx = parseInt(btn.getAttribute("data-sv-group-idx"), 10);
+                    selectedItemFilter = "ALL";
+                    collapsedItems = {};
+                    render();
+                });
+            });
+            mountEl.querySelector(".sv-quick-type-select")?.addEventListener("change", (e) => {
+                if (e.target.value !== "") {
+                    selectedGroupIdx = parseInt(e.target.value, 10);
+                    selectedItemFilter = "ALL";
+                    collapsedItems = {};
+                    render();
+                }
+            });
+            return;
+        }
+
+        const group = groups[selectedGroupIdx];
+        const items = Array.isArray(group.items) ? group.items : [];
+        const filterOpts = `<option value="ALL"${selectedItemFilter === "ALL" ? " selected" : ""}>All (${items.length})</option>` +
+            items.map((it, idx) => `<option value="${idx}"${selectedItemFilter === String(idx) ? " selected" : ""}>Item #${idx + 1}${it.id ? ` — ${escapeHtml(it.id.split("/").pop() || it.id).slice(0, 28)}` : ""}</option>`).join("");
+
+        const typeJumpOpts = groups.map((g, idx) => `<option value="${idx}"${idx === selectedGroupIdx ? " selected" : ""}>${escapeHtml(g.type)} (${g.item_count})</option>`).join("");
+
+        const visibleItems = selectedItemFilter === "ALL"
+            ? items.map((it, idx) => ({ it, idx }))
+            : (items[parseInt(selectedItemFilter, 10)] ? [{ it: items[parseInt(selectedItemFilter, 10)], idx: parseInt(selectedItemFilter, 10) }] : []);
+
+        const itemsHtml = visibleItems.map(({ it, idx }) => {
+            const isCollapsed = !!collapsedItems[idx];
+            const errList = (it.errors || []).map(e => `<div style="padding:6px 14px; font-size:12px; color:#991B1B; background:#FEF2F2; border-bottom:1px solid #FECACA;">Error: ${escapeHtml(e)}</div>`).join("");
+            const rowsHtml = (it.rows || []).map(r => {
+                const padLeft = 16 + ((r.i || 0) * 22);
+                const rowClass = r.g ? " class=\"sv-section-row\"" : "";
+                return `
+                    <tr${rowClass}>
+                        <td class="sv-key-cell" style="padding-left: ${padLeft}px;">${escapeHtml(r.k)}</td>
+                        <td class="sv-val-cell">${r.v ? escapeHtml(r.v) : ""}</td>
+                    </tr>
+                `;
+            }).join("");
+            const emptyRows = (!rowsHtml) ? `<tr><td class="sv-val-cell" colspan="2" style="color:#64748B;">No properties inside this node.</td></tr>` : "";
+            return `
+                <div class="sv-item-card">
+                    <button type="button" class="sv-item-card-header" data-sv-toggle-idx="${idx}">
+                        <div>
+                            <div class="sv-item-card-title">${escapeHtml(group.type)}${items.length > 1 ? ` (#${idx + 1})` : ""}</div>
+                            ${it.id ? `<div class="sv-item-card-id">ID: ${escapeHtml(it.id)}</div>` : ""}
+                        </div>
+                        <div class="sv-header-right">
+                            ${renderCounts((it.errors || []).length, (it.warnings || []).length, null)}
+                            <span class="sv-item-chevron">${isCollapsed ? "⌄" : "⌃"}</span>
+                        </div>
+                    </button>
+                    <div class="${isCollapsed ? "hidden" : ""}">
+                        ${errList}
+                        <table class="sv-table"><tbody>${rowsHtml}${emptyRows}</tbody></table>
+                    </div>
+                </div>
+            `;
+        }).join("");
+
+        mountEl.innerHTML = `
+            <div class="sv-container">
+                <div class="sv-header">
+                    <div class="sv-title-left">
+                        <button type="button" class="sv-back-btn">← ${escapeHtml(group.type)}</button>
+                        ${groups.length > 1 ? `<select class="sv-select sv-switch-type-select" aria-label="Switch schema type">${typeJumpOpts}</select>` : ""}
+                    </div>
+                    <div class="sv-header-right">
+                        <select class="sv-select sv-item-filter-select" aria-label="Filter items">${filterOpts}</select>
+                    </div>
+                </div>
+                <div class="sv-list-body">
+                    ${itemsHtml}
+                </div>
+            </div>
+        `;
+
+        mountEl.querySelector(".sv-back-btn")?.addEventListener("click", () => {
+            selectedGroupIdx = null;
+            render();
+        });
+        mountEl.querySelector(".sv-switch-type-select")?.addEventListener("change", (e) => {
+            selectedGroupIdx = parseInt(e.target.value, 10);
+            selectedItemFilter = "ALL";
+            collapsedItems = {};
+            render();
+        });
+        mountEl.querySelector(".sv-item-filter-select")?.addEventListener("change", (e) => {
+            selectedItemFilter = e.target.value;
+            render();
+        });
+        mountEl.querySelectorAll(".sv-item-card-header").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const idx = btn.getAttribute("data-sv-toggle-idx");
+                collapsedItems[idx] = !collapsedItems[idx];
+                render();
+            });
+        });
+    };
+
+    render();
+}
+
 function renderChecklistTable(filter = "ALL") {
     const container = document.getElementById("checklist-cards-container");
     if (!container) return;
@@ -798,40 +982,67 @@ function renderChecklistTable(filter = "ALL") {
         const card = document.createElement("div");
         card.className = "checklist-category-group";
 
-        let rowsHtml = "";
+        const headerEl = document.createElement("div");
+        headerEl.className = "checklist-category-header";
+        headerEl.innerHTML = `
+            <span class="checklist-category-title">${escapeHtml(cat)}</span>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <span class="pill pill-ok">${passCount} Pass</span>
+                ${warnCount ? `<span class="pill pill-warn">${warnCount} Warn</span>` : ""}
+                ${failCount ? `<span class="pill pill-bad">${failCount} Fail</span>` : ""}
+            </div>
+        `;
+
+        const colHeadersEl = document.createElement("div");
+        colHeadersEl.className = "checklist-col-headers";
+        colHeadersEl.innerHTML = `
+            <div>#</div>
+            <div>Status</div>
+            <div>Particular</div>
+            <div>Detected Value</div>
+            <div>Remark</div>
+        `;
+
+        const rowsWrap = document.createElement("div");
         items.forEach(chk => {
             const pillClass = chk.status === "PASS" ? "pill-ok" : (chk.status === "WARN" ? "pill-warn" : "pill-bad");
-            rowsHtml += `
-                <div class="checklist-item-row">
-                    <div class="checklist-row-num">#${globalIdx++}</div>
-                    <div><span class="pill ${pillClass}" style="margin-left:0; padding:4px 10px;">${chk.status}</span></div>
-                    <div class="checklist-item-title">${escapeHtml(chk.particular)}</div>
-                    <div class="checklist-data-chips">
-                        ${formatChecklistValueChips(chk.value)}
-                    </div>
-                    <div class="checklist-item-remark">${escapeHtml(chk.remark)}</div>
-                </div>
+            const rowEl = document.createElement("div");
+            rowEl.className = "checklist-item-row";
+
+            let detectedHtml = "";
+            if (Array.isArray(chk.heading_tree)) {
+                detectedHtml = renderHeadingTreeValue(chk.heading_tree);
+            } else if (chk.schema_viewer) {
+                const sv = chk.schema_viewer;
+                const detNames = (sv.groups || []).map(g => `${g.type} (${g.item_count})`).join(", ") || "None";
+                const expLine = String(chk.value || "").split("\n").find(l => l.startsWith("Expected:")) || "";
+                detectedHtml = `<div class="checklist-data-chip">Detected (${sv.total_items || 0}): ${escapeHtml(detNames)}</div>` +
+                    (expLine ? `<div class="checklist-data-chip">${escapeHtml(expLine)}</div>` : "");
+            } else {
+                detectedHtml = formatChecklistValueChips(chk.value);
+            }
+
+            rowEl.innerHTML = `
+                <div class="checklist-row-num">#${globalIdx++}</div>
+                <div><span class="pill ${pillClass}" style="margin-left:0; padding:4px 10px;">${chk.status}</span></div>
+                <div class="checklist-item-title">${escapeHtml(chk.particular)}</div>
+                <div class="checklist-data-chips">${detectedHtml}</div>
+                <div class="checklist-item-remark">${escapeHtml(chk.remark)}</div>
             `;
+
+            if (chk.schema_viewer) {
+                const svWrap = document.createElement("div");
+                svWrap.className = "checklist-schema-inspector-wrap";
+                rowEl.appendChild(svWrap);
+                mountSchemaInspector(svWrap, chk.schema_viewer);
+            }
+
+            rowsWrap.appendChild(rowEl);
         });
 
-        card.innerHTML = `
-            <div class="checklist-category-header">
-                <span class="checklist-category-title">${escapeHtml(cat)}</span>
-                <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                    <span class="pill pill-ok">${passCount} Pass</span>
-                    ${warnCount ? `<span class="pill pill-warn">${warnCount} Warn</span>` : ""}
-                    ${failCount ? `<span class="pill pill-bad">${failCount} Fail</span>` : ""}
-                </div>
-            </div>
-            <div class="checklist-col-headers">
-                <div>#</div>
-                <div>Status</div>
-                <div>Particular</div>
-                <div>Detected Value</div>
-                <div>Remark</div>
-            </div>
-            <div>${rowsHtml}</div>
-        `;
+        card.appendChild(headerEl);
+        card.appendChild(colHeadersEl);
+        card.appendChild(rowsWrap);
         container.appendChild(card);
     });
 }
@@ -998,10 +1209,14 @@ document.getElementById("checklist-export-btn")?.addEventListener("click", async
     btn.textContent = "Generating Excel...";
 
     try {
+        const exportResults = checklistBatchResults.map(pageRes => ({
+            ...pageRes,
+            checks: (pageRes.checks || []).map(({ schema_viewer, heading_tree, ...rest }) => rest)
+        }));
         const resp = await fetch(`${API_BASE}/api/full-checklist-audit`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "export_batch_excel", results: checklistBatchResults })
+            body: JSON.stringify({ action: "export_batch_excel", results: exportResults })
         });
         if (!resp.ok) throw new Error("Export failed");
         const blob = await resp.blob();

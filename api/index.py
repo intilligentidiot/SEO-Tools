@@ -1260,14 +1260,17 @@ def api_full_checklist_audit():
     base_origin = f"{parsed.scheme}://{parsed.netloc}"
 
     checks = []
-    def add_check(cat, particular, status, value, remark):
-        checks.append({
+    def add_check(cat, particular, status, value, remark, extra=None):
+        entry = {
             "category": cat,
             "particular": particular,
             "status": status,  # PASS, WARN, FAIL
             "value": str(value)[:2000],
             "remark": remark
-        })
+        }
+        if isinstance(extra, dict):
+            entry.update(extra)
+        checks.append(entry)
 
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True)
@@ -1679,6 +1682,81 @@ def api_full_checklist_audit():
             if k != "@graph" and isinstance(v, (dict, list)):
                 _collect_schema_details(v, depth + 1)
 
+    schema_groups_map = {}
+
+    def _flatten_schema_rows(node, indent=0, rows=None):
+        if rows is None:
+            rows = []
+        if not isinstance(node, dict) or indent > 6:
+            return rows
+        ordered_keys = []
+        for pref in ("@type", "@id"):
+            if pref in node:
+                ordered_keys.append(pref)
+        for k in node.keys():
+            if k not in ("@context", "@type", "@id"):
+                ordered_keys.append(k)
+
+        for k in ordered_keys:
+            v = node[k]
+            if v is None or v == "":
+                continue
+            if isinstance(v, (bool, int, float)):
+                rows.append({"k": k, "v": str(v), "i": indent, "g": 0})
+            elif isinstance(v, str):
+                clean_s = re.sub(r"\s+", " ", v).strip()
+                if len(clean_s) > 1000:
+                    clean_s = clean_s[:1000] + "..."
+                rows.append({"k": k, "v": clean_s, "i": indent, "g": 0})
+            elif isinstance(v, dict):
+                rows.append({"k": k, "v": "", "i": indent, "g": 1})
+                _flatten_schema_rows(v, indent + 1, rows)
+            elif isinstance(v, list):
+                for el in v[:60]:
+                    if isinstance(el, dict):
+                        rows.append({"k": k, "v": "", "i": indent, "g": 1})
+                        _flatten_schema_rows(el, indent + 1, rows)
+                    elif el is not None and str(el).strip():
+                        clean_el = re.sub(r"\s+", " ", str(el)).strip()
+                        if len(clean_el) > 1000:
+                            clean_el = clean_el[:1000] + "..."
+                        rows.append({"k": k, "v": clean_el, "i": indent, "g": 0})
+                if len(v) > 60:
+                    rows.append({"k": k, "v": f"... (+{len(v) - 60} more items)", "i": indent, "g": 0})
+        return rows
+
+    def _collect_schema_groups(obj):
+        if isinstance(obj, list):
+            for el in obj:
+                _collect_schema_groups(el)
+            return
+        if not isinstance(obj, dict):
+            return
+        if isinstance(obj.get("@graph"), list):
+            for el in obj["@graph"]:
+                _collect_schema_groups(el)
+            return
+        t = obj.get("@type")
+        if isinstance(t, list):
+            type_name = " / ".join(re.sub(r"^https?://schema\.org/", "", str(x).strip()) for x in t if str(x).strip()) or "Unknown"
+        elif isinstance(t, str) and t.strip():
+            type_name = re.sub(r"^https?://schema\.org/", "", t.strip())
+        else:
+            other_keys = [k for k in obj.keys() if k != "@context"]
+            if not other_keys:
+                return
+            type_name = "Unknown"
+        item_errors = []
+        if type_name == "Unknown":
+            item_errors.append("Missing @type property")
+        item_entry = {
+            "id": str(obj.get("@id") or "").strip(),
+            "errors": item_errors,
+            "warnings": [],
+            "rows": _flatten_schema_rows(obj, 0, []),
+        }
+        schema_groups_map.setdefault(type_name, []).append(item_entry)
+
     for sc in schema_scripts:
         raw_json = sc.get_text(strip=True)
         if not raw_json:
@@ -1687,6 +1765,7 @@ def api_full_checklist_audit():
             obj = json.loads(raw_json)
             _extract_schema_types(obj)
             _collect_schema_details(obj)
+            _collect_schema_groups(obj)
         except Exception:
             schema_parse_errors += 1
 
@@ -1738,6 +1817,30 @@ def api_full_checklist_audit():
         if missing_schemas
         else "All expected schemas present! (Use VideoObject/FAQPage only if video/FAQ present)"
     )
+    schema_viewer_groups = []
+    total_sv_errors = schema_parse_errors
+    total_sv_warnings = 0
+    total_sv_items = 0
+    for g_type, g_items in schema_groups_map.items():
+        g_errs = sum(len(it["errors"]) for it in g_items)
+        g_warns = sum(len(it["warnings"]) for it in g_items)
+        total_sv_errors += g_errs
+        total_sv_warnings += g_warns
+        total_sv_items += len(g_items)
+        schema_viewer_groups.append({
+            "type": g_type,
+            "error_count": g_errs,
+            "warning_count": g_warns,
+            "item_count": len(g_items),
+            "items": g_items,
+        })
+    schema_viewer = {
+        "total_errors": total_sv_errors,
+        "total_warnings": total_sv_warnings,
+        "total_items": total_sv_items,
+        "parse_errors": schema_parse_errors,
+        "groups": schema_viewer_groups,
+    }
     if schema_parse_errors:
         schema_remark += f" | Warning: {schema_parse_errors} malformed JSON-LD script block(s)."
     add_check(
@@ -1746,6 +1849,7 @@ def api_full_checklist_audit():
         "PASS" if (schema_types and not missing_schemas and not schema_parse_errors) else ("WARN" if schema_types else "FAIL"),
         "\n".join(schema_lines),
         schema_remark,
+        extra={"schema_viewer": schema_viewer},
     )
 
     # Google Tag Manager
@@ -1776,20 +1880,50 @@ def api_full_checklist_audit():
     add_check("Icons & UI", "Theme Color", "PASS" if tc_val else "WARN",
               tc_val or "Missing", "Should match primary brand hex color")
 
-    # Headings (H1, H2, H3, H4 + sequential check + no links inside headings)
-    h1s = [h.get_text(" ", strip=True) for h in soup.find_all("h1")]
-    h2s = [h.get_text(" ", strip=True) for h in soup.find_all("h2")]
-    h3s = [h.get_text(" ", strip=True) for h in soup.find_all("h3")]
-    h4s = [h.get_text(" ", strip=True) for h in soup.find_all("h4")]
-    links_in_headings = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2", "h3", "h4"]) if h.find("a")]
-    heading_seq_ok = (len(h1s) == 1) and not (len(h3s) > 0 and len(h2s) == 0) and not (len(h4s) > 0 and len(h3s) == 0)
+    # Headings (H1–H6 document-order hierarchy + sequential check + no links inside headings)
+    all_headings = soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"])
+    heading_tree = []
+    h1s, h2s, h3s, h4s = [], [], [], []
+    links_in_headings = []
+    heading_skip = False
+    prev_lvl = 0
+    for h in all_headings:
+        tag = h.name.lower()
+        lvl = int(tag[1])
+        txt = re.sub(r"\s+", " ", h.get_text(" ", strip=True)).strip()
+        has_link = bool(h.find("a"))
+        heading_tree.append({
+            "tag": tag,
+            "level": lvl,
+            "text": txt or "(Empty)",
+            "has_link": has_link,
+        })
+        if tag == "h1":
+            h1s.append(txt)
+        elif tag == "h2":
+            h2s.append(txt)
+        elif tag == "h3":
+            h3s.append(txt)
+        elif tag == "h4":
+            h4s.append(txt)
+        if lvl <= 4:
+            if has_link:
+                links_in_headings.append(f"{tag.upper()}: {txt}")
+            if prev_lvl > 0 and lvl > prev_lvl + 1:
+                heading_skip = True
+            prev_lvl = lvl
+
+    if heading_tree and heading_tree[0]["level"] > 1:
+        heading_skip = True
+    heading_seq_ok = (len(h1s) == 1) and not heading_skip and not (len(h3s) > 0 and len(h2s) == 0) and not (len(h4s) > 0 and len(h3s) == 0)
     heading_lines = [
-        f"H1 ({len(h1s)}): " + (" | ".join(h1s) if h1s else "None"),
-        f"H2 ({len(h2s)}): " + (" | ".join(h2s[:8]) if h2s else "None"),
-        f"H3 ({len(h3s)}): " + (" | ".join(h3s[:8]) if h3s else "None"),
+        f"{'  ' * (item['level'] - 1)}{item['tag']}  {item['text']}"
+        for item in heading_tree[:40]
     ]
-    if h4s:
-        heading_lines.append(f"H4 ({len(h4s)}): " + " | ".join(h4s[:6]))
+    if len(heading_tree) > 40:
+        heading_lines.append(f"... (+{len(heading_tree) - 40} more headings)")
+    if not heading_lines:
+        heading_lines = ["No headings (H1–H6) found"]
 
     heading_remark = "Clean sequential heading structure (no links in headings)"
     if links_in_headings:
@@ -1802,7 +1936,8 @@ def api_full_checklist_audit():
     add_check("Content & Media", "H1 & Heading Hierarchy",
               "PASS" if (heading_seq_ok and not links_in_headings) else "WARN",
               "\n".join(heading_lines),
-              heading_remark)
+              heading_remark,
+              extra={"heading_tree": heading_tree})
 
     # Build body-only soup (excluding <header>, <nav>, <footer>, and "Our Blog" / "Latest Blog" widget sections)
     soup_body = BeautifulSoup(raw_html, "html.parser")
