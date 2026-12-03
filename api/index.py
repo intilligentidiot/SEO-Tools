@@ -1535,6 +1535,24 @@ def api_full_checklist_audit():
     # Schemas (JSON-LD) + 17-Type Page Rule Validation
     schema_scripts = soup.find_all("script", type=re.compile(r"application/ld\+json", re.I))
     schema_types = []
+    schema_details = []
+    schema_parse_errors = 0
+
+    _SKIP_DETAIL_TYPES = {
+        "ListItem", "PostalAddress", "GeoCoordinates", "SearchAction",
+        "ReadAction", "EntryPoint", "Answer", "Question",
+        "PropertyValueSpecification", "OpeningHoursSpecification",
+        "Country", "State", "City", "AdministrativeArea", "Place",
+    }
+    _PRIORITY_SCHEMA_FIELDS = (
+        "@id", "name", "legalName", "alternateName", "headline", "title", "url",
+        "description", "email", "telephone", "contactPoint", "address",
+        "areaServed", "serviceType", "provider", "author", "publisher",
+        "datePublished", "dateModified", "uploadDate", "duration",
+        "price", "priceCurrency", "priceRange", "offers", "aggregateRating",
+        "openingHours", "logo", "image", "thumbnailUrl", "contentUrl",
+        "inLanguage", "isPartOf", "mainEntity", "itemListElement", "sameAs",
+    )
 
     def _extract_schema_types(node):
         if isinstance(node, dict):
@@ -1551,6 +1569,116 @@ def api_full_checklist_audit():
             for item in node:
                 _extract_schema_types(item)
 
+    def _compact_schema_val(key, val, max_len=85):
+        if val is None or val == "":
+            return ""
+        if isinstance(val, (bool, int, float)):
+            return str(val)
+        if isinstance(val, str):
+            clean = re.sub(r"\s+", " ", val).strip()
+            return (clean[:max_len] + "...") if len(clean) > max_len else clean
+        if isinstance(val, dict):
+            if any(k in val for k in ("streetAddress", "addressLocality", "addressCountry")):
+                parts = [str(val[k]).strip() for k in ("streetAddress", "addressLocality", "addressRegion", "postalCode", "addressCountry") if val.get(k)]
+                joined = ", ".join(parts)
+                return (joined[:max_len] + "...") if len(joined) > max_len else joined
+            if "ratingValue" in val:
+                cnt = val.get("reviewCount") or val.get("ratingCount")
+                return f"{val['ratingValue']} ({cnt} reviews)" if cnt else str(val["ratingValue"])
+            for subk in ("name", "title", "headline", "url", "telephone", "email", "text", "@id", "@value"):
+                if subk in val and isinstance(val[subk], (str, int, float)) and str(val[subk]).strip():
+                    return _compact_schema_val(subk, val[subk], max_len)
+            subt = val.get("@type")
+            return f"<{subt}>" if subt else ""
+        if isinstance(val, list):
+            if not val:
+                return ""
+            if key == "itemListElement":
+                crumbs = []
+                for it in val:
+                    if isinstance(it, dict):
+                        lbl = it.get("name")
+                        if not lbl and isinstance(it.get("item"), dict):
+                            lbl = it["item"].get("name") or it["item"].get("@id")
+                        elif not lbl and isinstance(it.get("item"), str):
+                            lbl = it["item"]
+                        if lbl:
+                            crumbs.append(str(lbl).strip())
+                if crumbs:
+                    trail = " > ".join(crumbs[:5]) + ("..." if len(crumbs) > 5 else "")
+                    return f"{len(val)} items ({trail})"
+                return f"{len(val)} items"
+            if key == "mainEntity" and isinstance(val[0], dict) and val[0].get("@type") == "Question":
+                first_q = _compact_schema_val("name", val[0].get("name", ""), 50)
+                return f"{len(val)} Q&As ({first_q})" if first_q else f"{len(val)} Q&As"
+            if key == "sameAs":
+                hosts = []
+                for u in val:
+                    if isinstance(u, str) and u.strip():
+                        h = urlparse(u.strip()).netloc.replace("www.", "") or u.strip()[:30]
+                        hosts.append(h)
+                preview = ", ".join(hosts[:3]) + ("..." if len(hosts) > 3 else "")
+                return f"{len(val)} links ({preview})" if preview else f"{len(val)} links"
+            items = [_compact_schema_val(key, x, 35) for x in val[:4]]
+            items = [x for x in items if x]
+            if items:
+                res = ", ".join(items)
+                return f"{res} (+{len(val) - 4})" if len(val) > 4 else res
+            return f"{len(val)} items"
+        return ""
+
+    def _format_schema_node(node):
+        t = node.get("@type")
+        if isinstance(t, list):
+            type_label = "/".join(str(x) for x in t if x)
+        else:
+            type_label = str(t or "")
+        if not type_label:
+            return ""
+        fields = []
+        seen_k = set()
+        for k in _PRIORITY_SCHEMA_FIELDS:
+            if k in node:
+                seen_k.add(k)
+                cv = _compact_schema_val(k, node[k])
+                if cv:
+                    fields.append(f"{k}={cv}")
+        # Include up to 3 extra scalar fields not in priority list so nothing key is missed
+        extra_cnt = 0
+        for k, v in node.items():
+            if k in seen_k or (k.startswith("@") and k != "@id") or extra_cnt >= 3:
+                continue
+            if isinstance(v, (str, int, float, bool)):
+                cv = _compact_schema_val(k, v, 60)
+                if cv:
+                    fields.append(f"{k}={cv}")
+                    extra_cnt += 1
+        body = "; ".join(fields) if fields else "no additional properties"
+        return f"[{type_label}] {body}"
+
+    def _collect_schema_details(node, depth=0):
+        if isinstance(node, list):
+            for item in node:
+                _collect_schema_details(item, depth)
+            return
+        if not isinstance(node, dict):
+            return
+        if isinstance(node.get("@graph"), list):
+            for item in node["@graph"]:
+                _collect_schema_details(item, depth)
+            return
+        t = node.get("@type")
+        t_list = [str(x) for x in t] if isinstance(t, list) else ([str(t)] if t else [])
+        # Show top-level nodes (except skip list) plus meaningful nested schema entities
+        if t_list and not all(x in _SKIP_DETAIL_TYPES for x in t_list):
+            if depth == 0 or any(x not in {"ImageObject", "Offer", "ContactPoint", "AggregateRating", "Brand"} for x in t_list):
+                line = _format_schema_node(node)
+                if line and line not in schema_details:
+                    schema_details.append(line)
+        for k, v in node.items():
+            if k != "@graph" and isinstance(v, (dict, list)):
+                _collect_schema_details(v, depth + 1)
+
     for sc in schema_scripts:
         raw_json = sc.get_text(strip=True)
         if not raw_json:
@@ -1558,8 +1686,9 @@ def api_full_checklist_audit():
         try:
             obj = json.loads(raw_json)
             _extract_schema_types(obj)
+            _collect_schema_details(obj)
         except Exception:
-            pass
+            schema_parse_errors += 1
 
     path_l = parsed.path.lower().strip("/")
     if not path_l or path_l in {"index.php", "index.html"}:
@@ -1589,10 +1718,35 @@ def api_full_checklist_audit():
 
     expected_schemas = schema_rules.get(page_type, ["BreadcrumbList"])
     missing_schemas = [s for s in expected_schemas if s not in schema_types]
-    add_check("Social & Schema", f"JSON-LD Schemas ({page_type})",
-              "PASS" if (schema_types and not missing_schemas) else ("WARN" if schema_types else "FAIL"),
-              f"Detected: {', '.join(schema_types) or 'None'} | Expected: {', '.join(expected_schemas)}",
-              f"Missing expected: {', '.join(missing_schemas)}. Note: Use VideoObject/FAQPage only if video/FAQ present." if missing_schemas else "All expected schemas present! (Use VideoObject/FAQPage only if video/FAQ present)")
+    schema_lines = [
+        f"Detected ({len(schema_types)}): {', '.join(schema_types) or 'None'}",
+        f"Expected: {', '.join(expected_schemas)}",
+    ]
+    if schema_parse_errors:
+        schema_lines.append(f"Invalid JSON-LD blocks: {schema_parse_errors}")
+    used_chars = sum(len(x) + 1 for x in schema_lines)
+    for idx, dline in enumerate(schema_details):
+        capped_line = (dline[:280] + "...") if len(dline) > 283 else dline
+        if used_chars + len(capped_line) + 1 > 1920:
+            rem = len(schema_details) - idx
+            schema_lines.append(f"... (+{rem} more schema node{'s' if rem != 1 else ''})")
+            break
+        schema_lines.append(capped_line)
+        used_chars += len(capped_line) + 1
+    schema_remark = (
+        f"Missing expected: {', '.join(missing_schemas)}. Note: Use VideoObject/FAQPage only if video/FAQ present."
+        if missing_schemas
+        else "All expected schemas present! (Use VideoObject/FAQPage only if video/FAQ present)"
+    )
+    if schema_parse_errors:
+        schema_remark += f" | Warning: {schema_parse_errors} malformed JSON-LD script block(s)."
+    add_check(
+        "Social & Schema",
+        f"JSON-LD Schemas ({page_type})",
+        "PASS" if (schema_types and not missing_schemas and not schema_parse_errors) else ("WARN" if schema_types else "FAIL"),
+        "\n".join(schema_lines),
+        schema_remark,
+    )
 
     # Google Tag Manager
     gtm_match = re.findall(r"GTM-[A-Z0-9]+", raw_html)
