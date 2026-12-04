@@ -506,7 +506,7 @@ def api_seo_audit():
             title_attr = img.get("title")
             width = img.get("width")
             height = img.get("height")
-            loading = img.get("loading", "eager").lower()
+            loading = (img.get("loading") or "eager").strip().lower()
 
             clean_path = urlparse(full_src).path.lower()
             ext = clean_path.split(".")[-1] if "." in clean_path else "unknown"
@@ -1234,10 +1234,12 @@ def api_full_checklist_audit():
     title_max = int(cfg.get("title_max_length", 75))
     desc_min = int(cfg.get("description_min_length", 140))
     desc_max = int(cfg.get("description_max_length", 160))
-    valid_langs = {x.lower() for x in cfg.get("allowed_html_langs", ["en", "en-us", "en-au", "en-in", "en-ca", "en-gb"])}
+    valid_langs_canon = cfg.get("allowed_html_langs", ["en", "en-US", "en-AU", "en-IN", "en-CA", "en-GB"])
+    valid_langs = {x.lower() for x in valid_langs_canon}
     allowed_img_exts = {f".{x.lower().lstrip('.')}" for x in cfg.get("allowed_image_formats", ["webp", "svg", "gif"])}
     max_eager = int(cfg.get("max_eager_images", 2))
-    req_hreflangs = [x.lower() for x in cfg.get("required_hreflangs", ["en", "en-au", "en-ca", "en-gb", "en-in", "en-us"])]
+    req_hreflangs_canon = cfg.get("required_hreflangs", ["en", "en-AU", "en-CA", "en-GB", "en-IN", "en-US"])
+    req_hreflangs = [x.lower() for x in req_hreflangs_canon]
     og_required = cfg.get("required_og_tags", [
         "og:type", "og:site_name", "og:logo", "og:title", "og:description",
         "og:locale", "og:url", "og:image", "og:image:secure_url",
@@ -1275,6 +1277,10 @@ def api_full_checklist_audit():
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True)
         raw_html = resp.text
+        if resp.status_code in (401, 403, 429) or (
+            resp.status_code >= 400 and ("just a moment" in raw_html[:1500].lower() or "attention required" in raw_html[:1500].lower())
+        ):
+            return jsonify({"error": f"Target site blocked automated request (HTTP {resp.status_code} Bot/Firewall protection). Try auditing locally via run_local.bat."}), 400
         soup = BeautifulSoup(raw_html, "html.parser")
     except Exception as e:
         return jsonify({"error": f"Could not fetch URL: {str(e)}"}), 500
@@ -1429,12 +1435,39 @@ def api_full_checklist_audit():
     add_check("Critical <head>", "HTML Doctype", "PASS" if has_doctype else "FAIL",
               "<!DOCTYPE html>" if has_doctype else "Missing", "<!DOCTYPE html> / <!doctype html> must be defined")
 
+    def _validate_locale_code(code, allow_x_default=False):
+        c = code.strip()
+        if not c:
+            return None
+        if allow_x_default and c.lower() == "x-default":
+            return None if c == "x-default" else "x-default"
+        parts = c.split("-")
+        if len(parts) == 1 and re.fullmatch(r"[A-Za-z]{2,3}", parts[0]):
+            canon = parts[0].lower()
+            return None if c == canon else canon
+        if len(parts) == 2 and re.fullmatch(r"[A-Za-z]{2,3}", parts[0]):
+            if re.fullmatch(r"[A-Za-z]{2}", parts[1]):
+                canon = f"{parts[0].lower()}-{parts[1].upper()}"
+                return None if c == canon else canon
+            if re.fullmatch(r"[A-Za-z]{4}", parts[1]):
+                canon = f"{parts[0].lower()}-{parts[1].title()}"
+                return None if c == canon else canon
+        if len(parts) == 3 and re.fullmatch(r"[A-Za-z]{2,3}", parts[0]) and re.fullmatch(r"[A-Za-z]{4}", parts[1]) and re.fullmatch(r"[A-Za-z]{2}", parts[2]):
+            canon = f"{parts[0].lower()}-{parts[1].title()}-{parts[2].upper()}"
+            return None if c == canon else canon
+        return ""
+
     # HTML Lang
     html_tag = soup.find("html")
     lang_val = html_tag.get("lang", "").strip() if html_tag else ""
+    lang_suggest = _validate_locale_code(lang_val, allow_x_default=False) if lang_val else None
+    lang_ok = bool(lang_val) and (lang_val.lower() in valid_langs) and (lang_suggest is None)
+    lang_remark = f"Permissible: {', '.join(valid_langs_canon)}"
+    if lang_val and lang_suggest is not None:
+        lang_remark = (f"Invalid lang locale code format: {lang_val} (suggest: {lang_suggest})" if lang_suggest else f"Invalid lang locale code format: {lang_val}") + f" | {lang_remark}"
     add_check("Critical <head>", "HTML Lang Tag",
-              "PASS" if lang_val.lower() in valid_langs else ("WARN" if lang_val else "FAIL"),
-              lang_val or "Missing", f"Permissible: {', '.join(sorted(valid_langs))}")
+              "PASS" if lang_ok else ("WARN" if lang_val else "FAIL"),
+              lang_val or "Missing", lang_remark)
 
     # Charset
     charset_tag = soup.find("meta", charset=True) or soup.find("meta", attrs={"http-equiv": re.compile("content-type", re.I)})
@@ -1465,14 +1498,37 @@ def api_full_checklist_audit():
     # Canonical & Hreflang
     canon = soup.find("link", attrs={"rel": re.compile("^canonical$", re.I)})
     canon_href = canon.get("href", "").strip() if canon else ""
-    hreflangs = [h.get("hreflang", "").lower() for h in soup.find_all("link", attrs={"rel": "alternate", "hreflang": True})]
-    missing_hl = [h for h in req_hreflangs if h not in hreflangs]
+    hreflangs = [
+        h.get("hreflang", "").strip()
+        for h in soup.find_all("link", attrs={
+            "rel": lambda r: r and "alternate" in ([r.lower()] if isinstance(r, str) else [x.lower() for x in r]),
+            "hreflang": True
+        })
+        if h.get("hreflang", "").strip()
+    ]
+    hreflangs_lower = {h.lower() for h in hreflangs}
+    missing_hl = [h for h in req_hreflangs_canon if h.lower() not in hreflangs_lower]
+    hl_fmt_errors = []
+    for hl in hreflangs:
+        sug = _validate_locale_code(hl, allow_x_default=True)
+        if sug is not None:
+            hl_fmt_errors.append(f"Invalid hreflang locale code format: {hl} (suggest: {sug})" if sug else f"Invalid hreflang locale code format: {hl}")
     add_check("Critical <head>", "Canonical Tag", "PASS" if canon_href else "FAIL",
               canon_href or "Missing", "Canonical URL must be defined")
+    hl_val_lines = [f"Found ({len(hreflangs)}): {', '.join(hreflangs) or 'None'}"]
+    if hl_fmt_errors:
+        hl_val_lines.extend(hl_fmt_errors[:8])
+    hl_remark_parts = []
+    if hl_fmt_errors:
+        hl_remark_parts.append("; ".join(hl_fmt_errors[:4]))
+    if missing_hl:
+        hl_remark_parts.append(f"Missing set: {', '.join(missing_hl)}")
+    if not hl_remark_parts:
+        hl_remark_parts.append("Full hreflang set present & valid ISO format (x-default + regions)")
     add_check("Critical <head>", "Hreflang Tags",
-              "PASS" if not missing_hl else "WARN",
-              f"Found ({len(hreflangs)}): {', '.join(hreflangs) or 'None'}",
-              f"Missing set: {', '.join(missing_hl)}" if missing_hl else "Full hreflang set present (x-default + regions)")
+              "PASS" if (hreflangs and not missing_hl and not hl_fmt_errors) else "WARN",
+              "\n".join(hl_val_lines),
+              " | ".join(hl_remark_parts))
 
     # Meta Keywords
     kw_tag = soup.find("meta", attrs={"name": re.compile("^keywords$", re.I)})
@@ -1962,15 +2018,50 @@ def api_full_checklist_audit():
             if el.parent is not None:
                 el.decompose()
 
+    def _img_src(tag):
+        src = (tag.get("src") or tag.get("data-src") or "").strip()
+        if not src and tag.get("srcset"):
+            src = tag.get("srcset", "").split(",")[0].strip().split(" ")[0]
+        return src or "[no-src]"
+
     # Images (4 separate checks on main body content, excl. header/nav/footer/blog widgets)
     imgs = soup_body.find_all("img")
-    miss_alt_imgs = [i.get("src", "[no-src]") for i in imgs if not (i.get("alt") or "").strip()]
-    miss_dim_imgs = [i.get("src", "[no-src]") for i in imgs if not i.get("width") or not i.get("height")]
-    eager_imgs = [i.get("src", "[no-src]") for i in imgs if (i.get("loading") or "").lower() == "eager"]
+    miss_alt_imgs = [_img_src(i) for i in imgs if not (i.get("alt") or "").strip()]
+    miss_dim_imgs = [_img_src(i) for i in imgs if not i.get("width") or not i.get("height")]
+
+    lazy_imgs = []
+    body_explicit_eager = []
+    default_eager_imgs = []
+    for i in imgs:
+        l_attr = (i.get("loading") or "").strip().lower()
+        fp_attr = (i.get("fetchpriority") or "").strip().lower()
+        s_url = _img_src(i)
+        if l_attr == "lazy":
+            lazy_imgs.append(s_url)
+        elif l_attr == "eager" or fp_attr == "high":
+            body_explicit_eager.append(s_url)
+        else:
+            # Per HTML standard, omitted/empty/'auto' loading defaults to eager in browsers
+            default_eager_imgs.append(s_url)
+
+    # Also detect hero images with explicit loading='eager' or fetchpriority='high' inside <header>
+    header_explicit_eager = []
+    for h_el in soup.find_all("header"):
+        for hi in h_el.find_all("img"):
+            l_attr = (hi.get("loading") or "").strip().lower()
+            fp_attr = (hi.get("fetchpriority") or "").strip().lower()
+            if l_attr == "eager" or (fp_attr == "high" and l_attr != "lazy"):
+                hs = _img_src(hi)
+                if hs not in body_explicit_eager and hs not in header_explicit_eager:
+                    header_explicit_eager.append(hs)
+
+    explicit_eager_imgs = header_explicit_eager + body_explicit_eager
+    eager_imgs = explicit_eager_imgs + default_eager_imgs
+
     bad_fmt_imgs = [
-        i.get("src", "[no-src]") for i in imgs
-        if urlparse(i.get("src", "")).path.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"))
-        and not any(urlparse(i.get("src", "")).path.lower().endswith(ext) for ext in allowed_img_exts)
+        _img_src(i) for i in imgs
+        if urlparse(_img_src(i)).path.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"))
+        and not any(urlparse(_img_src(i)).path.lower().endswith(ext) for ext in allowed_img_exts)
     ]
 
     alt_val_lines = [f"{len(imgs) - len(miss_alt_imgs)}/{len(imgs)} have alt (excl. header/footer)"]
@@ -1982,8 +2073,8 @@ def api_full_checklist_audit():
               "\n".join(alt_val_lines),
               "Every body image must have a descriptive alt attribute")
 
-    # Image Loading: if page has images, require at least 1 eager (above-the-fold) and <= max_eager
-    if len(imgs) == 0:
+    # Image Loading: count explicit loading='eager', default-eager (no loading attr), and lazy
+    if len(imgs) == 0 and not explicit_eager_imgs:
         load_status = "PASS"
         load_remark = "No body images found"
     elif len(eager_imgs) == 0:
@@ -1991,15 +2082,23 @@ def api_full_checklist_audit():
         load_remark = f"0 eager images found! Above-the-fold hero image must use loading='eager' (1–{max_eager} eager, rest lazy)"
     elif len(eager_imgs) > max_eager:
         load_status = "WARN"
-        load_remark = f"Too many eager images ({len(eager_imgs)} > max {max_eager}); use loading='lazy' below the fold"
+        load_remark = f"Too many eager images ({len(eager_imgs)} > max {max_eager}: {len(explicit_eager_imgs)} explicit loading='eager', {len(default_eager_imgs)} without loading='lazy'); set loading='lazy' below the fold"
     else:
         load_status = "PASS"
-        load_remark = f"Good: {len(eager_imgs)} eager above-the-fold image(s) and {len(imgs) - len(eager_imgs)} lazy"
+        if explicit_eager_imgs:
+            load_remark = f"Good: {len(eager_imgs)} eager image(s) ({len(explicit_eager_imgs)} explicit loading='eager') and {len(lazy_imgs)} lazy"
+        else:
+            load_remark = f"Good: {len(default_eager_imgs)} default-eager image(s) (recommend adding explicit loading='eager') and {len(lazy_imgs)} lazy"
 
-    load_val_lines = [f"Eager: {len(eager_imgs)} (target 1–{max_eager}) | Lazy / Default: {len(imgs) - len(eager_imgs)}"]
-    if eager_imgs:
-        load_val_lines.append("Eager URLs:")
-        load_val_lines.extend(eager_imgs[:8])
+    load_val_lines = [
+        f"Total Eager: {len(eager_imgs)} (target 1–{max_eager}) | Explicit loading='eager': {len(explicit_eager_imgs)} | Default Eager (no loading attr): {len(default_eager_imgs)} | Lazy: {len(lazy_imgs)}"
+    ]
+    if explicit_eager_imgs:
+        load_val_lines.append("Explicit Eager (loading='eager'):")
+        load_val_lines.extend(explicit_eager_imgs[:8])
+    if default_eager_imgs:
+        load_val_lines.append("Default Eager (no loading attr):")
+        load_val_lines.extend(default_eager_imgs[:8])
     add_check("Content & Media", "Image Loading (lazy/eager)",
               load_status,
               "\n".join(load_val_lines),
