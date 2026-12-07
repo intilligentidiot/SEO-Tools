@@ -1301,6 +1301,7 @@ def api_full_checklist_audit():
         ]
         redirect_ok = True
         redirect_notes = []
+        redirect_chain_errs = []
         cached_http_root = None
         for label, req_url in variants:
             try:
@@ -1310,20 +1311,35 @@ def api_full_checklist_audit():
                     r_v = requests.get(req_url, headers=HEADERS, timeout=4, allow_redirects=True)
                     if req_url == f"http://{root_domain}":
                         cached_http_root = r_v
-                codes = "->".join(str(h.status_code) for h in r_v.history)
-                chain = f"({codes}->{r_v.status_code})" if codes else f"({r_v.status_code})"
+                hops = [h.status_code for h in r_v.history]
+                chain_str = "->".join([str(c) for c in hops] + [str(r_v.status_code)])
                 final_u = r_v.url.rstrip("/")
-                if not final_u.startswith("https://www.") or r_v.status_code != 200:
+                has_chain = len(hops) > 1
+                is_single_301 = (len(hops) == 1 and hops[0] == 301)
+                is_final_ok = (r_v.status_code == 200 and final_u.startswith("https://www."))
+                if has_chain:
                     redirect_ok = False
-                redirect_notes.append(f"{label} {chain} -> {final_u}")
+                    redirect_chain_errs.append(f"{label} ({chain_str})")
+                    redirect_notes.append(f"{label} ({chain_str}) -> {final_u} [FAIL: Redirect chain]")
+                elif not (is_single_301 and is_final_ok):
+                    redirect_ok = False
+                    redirect_notes.append(f"{label} ({chain_str}) -> {final_u} [FAIL]")
+                else:
+                    redirect_notes.append(f"{label} ({chain_str}) -> {final_u}")
             except Exception:
                 redirect_ok = False
-                redirect_notes.append(f"{label} -> Error")
+                redirect_notes.append(f"{label} -> Error [FAIL]")
+        if redirect_chain_errs:
+            redir_remark = f"Redirect chain detected ({', '.join(redirect_chain_errs)})! Consolidate to a single 301 hop (301->200) to https://www."
+        elif not redirect_ok:
+            redir_remark = "All variants (http://www., https://, http://, domain.com) must resolve via a single 301 hop (301->200) to https://www."
+        else:
+            redir_remark = "All variants resolve cleanly in a single 301 hop (301->200) to https://www."
         add_check(
             "Site-Level", "Domain Redirect Check",
-            "PASS" if redirect_ok else "WARN",
-            " | ".join(redirect_notes),
-            "All variants (https://, http://, http://www., domain.com) must 301 redirect to https://www." if not redirect_ok else "All variants resolve cleanly to https://www."
+            "PASS" if redirect_ok else "FAIL",
+            "\n".join(redirect_notes),
+            redir_remark
         )
 
         # robots.txt + HTTP status check of every declared Sitemap
@@ -1358,7 +1374,7 @@ def api_full_checklist_audit():
         except Exception:
             add_check("Site-Level", "robots.txt", "FAIL", "Error", "Could not fetch robots.txt")
 
-        # sitemap.xml + HTTP status check of all sub-sitemaps
+        # sitemap.xml + HTTP status check of all sub-sitemaps + strict YYYY-MM-DDTHH:MM:SSZ validation
         try:
             r_sm = requests.get(f"{base_origin}/sitemap.xml", headers=HEADERS, timeout=5)
             if r_sm.status_code == 200 and ("<urlset" in r_sm.text or "<sitemapindex" in r_sm.text):
@@ -1378,25 +1394,74 @@ def api_full_checklist_audit():
                         sub_all_ok = False
                         sub_statuses.append(f"{sl.strip()} [Error]")
 
-                lastmods = re.findall(r"<lastmod>(.*?)</lastmod>", r_sm.text)
-                latest = lastmods[0] if lastmods else "No <lastmod> tag"
-                stale_note = ""
-                is_stale = False
-                if lastmods:
+                lastmods = [lm.strip() for lm in re.findall(r"<lastmod>(.*?)</lastmod>", r_sm.text) if lm.strip()]
+                if is_index and not lastmods and sub_locs:
                     try:
-                        dt_mod = datetime.strptime(lastmods[0][:10], "%Y-%m-%d")
-                        age_days = (datetime.utcnow() - dt_mod).days
-                        if age_days > 45:
-                            is_stale = True
-                            stale_note = f" ({age_days}d old > 45d limit!)"
+                        r_first_sub = requests.get(sub_locs[0].strip(), headers=HEADERS, timeout=4)
+                        if r_first_sub.status_code == 200:
+                            lastmods = [lm.strip() for lm in re.findall(r"<lastmod>(.*?)</lastmod>", r_first_sub.text) if lm.strip()]
                     except Exception:
                         pass
-                sm_val = f"HTTP 200 OK ({'SitemapIndex' if is_index else 'UrlSet'}) | Latest: {latest}{stale_note}"
+
+                invalid_ts = []
+                valid_dts = []
+                now_utc = datetime.utcnow()
+                for lm in lastmods:
+                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", lm):
+                        try:
+                            dt_parsed = datetime.strptime(lm, "%Y-%m-%dT%H:%M:%SZ")
+                            if (dt_parsed - now_utc).total_seconds() > 86400:
+                                invalid_ts.append(f"{lm} (future date)")
+                            else:
+                                valid_dts.append((lm, dt_parsed))
+                        except ValueError:
+                            invalid_ts.append(lm)
+                    else:
+                        invalid_ts.append(lm)
+
+                stale_note = ""
+                is_stale = False
+                age_days = 0
+                if valid_dts:
+                    latest, dt_mod = max(valid_dts, key=lambda x: x[1])
+                    age_days = (now_utc - dt_mod).days
+                    if age_days > 45:
+                        is_stale = True
+                        stale_note = f" ({age_days}d old > 45d limit!)"
+                elif lastmods:
+                    latest = lastmods[0]
+                else:
+                    latest = "No <lastmod> tag"
+
+                sm_val_lines = [f"HTTP 200 OK ({'SitemapIndex' if is_index else 'UrlSet'}) | Latest: {latest}{stale_note}"]
+                if invalid_ts:
+                    sm_val_lines.append(
+                        f"Invalid timestamps ({len(invalid_ts)}/{len(lastmods)}): {', '.join(invalid_ts[:5])}"
+                        + (f" (+{len(invalid_ts) - 5} more)" if len(invalid_ts) > 5 else "")
+                    )
                 if sub_statuses:
-                    sm_val += f" | Sub-sitemaps: {' | '.join(sub_statuses)}"
-                sm_status = "FAIL" if not sub_all_ok else ("PASS" if (lastmods and not is_stale) else "WARN")
+                    sm_val_lines.append(f"Sub-sitemaps: {' | '.join(sub_statuses)}")
+
+                if not sub_all_ok or invalid_ts:
+                    sm_status = "FAIL"
+                elif not lastmods or is_stale:
+                    sm_status = "WARN"
+                else:
+                    sm_status = "PASS"
+
+                if not sub_all_ok:
+                    sm_remark = "One or more sub-sitemaps failed to return HTTP 200 OK"
+                elif invalid_ts:
+                    sm_remark = f"Wrong timestamp format ({len(invalid_ts)} invalid, e.g. '{invalid_ts[0]}')! Required format: YYYY-MM-DDTHH:MM:SSZ"
+                elif not lastmods:
+                    sm_remark = "Missing <lastmod> tags; include timestamps in YYYY-MM-DDTHH:MM:SSZ format and update every 45 days"
+                elif is_stale:
+                    sm_remark = f"Sitemap timestamp is {age_days}d old (> 45 days limit); Segregate Main, Blogs, Infographics, Projects, Misc"
+                else:
+                    sm_remark = "Segregate Main, Blogs, Infographics, Projects, Misc; valid YYYY-MM-DDTHH:MM:SSZ timestamps & updated within 45 days"
+
                 add_check("Site-Level", "sitemap.xml", sm_status,
-                          sm_val, "Segregate Main, Blogs, Infographics, Projects, Misc; update every 45 days (YYYY-MM-DDTHH:MM:SSZ)")
+                          "\n".join(sm_val_lines), sm_remark)
             else:
                 add_check("Site-Level", "sitemap.xml", "FAIL", f"HTTP {r_sm.status_code}", "sitemap.xml missing or invalid")
         except Exception:
