@@ -336,7 +336,7 @@
             <div class="tool-header">
                 <div class="badge-discipline">Structured Data & SERP Rich Snippets</div>
                 <h1>Generate <span>Schema.org JSON-LD</span></h1>
-                <p class="tool-subtitle">// Create validated Article and WebPage structured markup for enhanced Google SERP visibility</p>
+                <p class="tool-subtitle">// Generate validated JSON-LD for all 17 company checklist schemas (Corporation, LocalBusiness, Service, BreadcrumbList, FAQPage, Article &amp; more)</p>
             </div>
 
             <div class="card">
@@ -348,39 +348,279 @@
                     </div>
                     <div id="schema-pdf-status" class="status-text hidden" style="margin-top: 8px;"></div>
                 </div>
+
                 <div class="input-row">
                     <div class="input-col" style="flex: 1;">
-                        <div class="meta-label">Schema Type</div>
+                        <div class="meta-label">Schema Type (17 Checklist Types)</div>
                         <select id="schema-type">
-                            <option value="Article">Article / Technical Publication</option>
-                            <option value="WebPage">Standard WebPage</option>
+                            <optgroup label="Company &amp; Location">
+                                <option value="Corporation">Corporation</option>
+                                <option value="LocalBusiness">LocalBusiness</option>
+                                <option value="PostalAddress">PostalAddress</option>
+                            </optgroup>
+                            <optgroup label="Site &amp; Navigation">
+                                <option value="WebSite">WebSite</option>
+                                <option value="WebPage">WebPage</option>
+                                <option value="CollectionPage">CollectionPage</option>
+                                <option value="BreadcrumbList">BreadcrumbList</option>
+                            </optgroup>
+                            <optgroup label="Services &amp; Content">
+                                <option value="Service">Service</option>
+                                <option value="Article" selected>Article / Technical Publication</option>
+                                <option value="TechArticle">TechArticle (Case Study / Engineering)</option>
+                                <option value="Blog">Blog (Blog Landing)</option>
+                                <option value="CreativeWork">CreativeWork (Infographics)</option>
+                                <option value="DigitalDocument">DigitalDocument (Downloadable / PDF)</option>
+                            </optgroup>
+                            <optgroup label="Rich Results, Media &amp; Careers">
+                                <option value="FAQPage">FAQPage (Questions &amp; Answers)</option>
+                                <option value="VideoObject">VideoObject</option>
+                                <option value="JobPosting">JobPosting (Careers)</option>
+                                <option value="Thing">Thing (Concept / Topic)</option>
+                            </optgroup>
                         </select>
+                        <div id="schema-checklist-hint" style="font-size: 11px; color: var(--brand-cobalt); margin-top: 6px; font-family: var(--font-mono);">Checklist usage: Blog Posts</div>
                     </div>
-                    <div class="input-col" style="flex: 2;">
-                        <div class="meta-label">Headline / Title</div>
+                    <div class="input-col" style="flex: 1.5;" id="schema-headline-wrap">
+                        <div class="meta-label" id="schema-headline-label">Headline / Title</div>
                         <input type="text" id="schema-headline" placeholder="e.g. Precision Sheet Metal Fabrication and Bend Tolerances" />
+                    </div>
+                    <div class="input-col" style="flex: 1;" id="schema-id-wrap">
+                        <div class="meta-label">Entity @id (Optional)</div>
+                        <input type="text" id="schema-entity-id" placeholder="Auto-generated from URL if blank" />
                     </div>
                 </div>
 
-                <div class="meta-label">Excerpt / Summary Description</div>
-                <textarea id="schema-desc" style="height: 80px;" placeholder="Comprehensive engineering overview of tolerance considerations in sheet metal manufacturing..."></textarea>
+                <div id="schema-desc-wrap">
+                    <div class="meta-label">Description / Summary</div>
+                    <textarea id="schema-desc" style="height: 80px;" placeholder="Comprehensive overview for search engines and schema validators..."></textarea>
+                </div>
 
-                <div class="input-row">
-                    <div class="input-col">
-                        <div class="meta-label">Author Name</div>
-                        <input type="text" id="schema-author" placeholder="Tesla Mechanical Designs" />
-                    </div>
-                    <div class="input-col">
-                        <div class="meta-label">Page Canonical URL</div>
+                <div class="input-row" id="schema-url-image-row">
+                    <div class="input-col" id="schema-page-url-wrap">
+                        <div class="meta-label">Page / Canonical URL</div>
                         <input type="text" id="schema-page-url" placeholder="https://www.teslamechanicaldesigns.com/services.php" />
                     </div>
-                    <div class="input-col">
-                        <div class="meta-label">Feature Image URL</div>
+                    <div class="input-col" id="schema-image-url-wrap">
+                        <div class="meta-label" id="schema-image-label">Image / Logo / Thumbnail URL</div>
                         <input type="text" id="schema-image-url" placeholder="https://www.teslamechanicaldesigns.com/images/hero.webp" />
                     </div>
                 </div>
 
-                <div class="button-group">
+                <!-- Group: Author / Publisher / Dates (Article, TechArticle, Blog, CreativeWork, DigitalDocument) -->
+                <div class="schema-dynamic-group hidden" data-schema-types="Article TechArticle Blog CreativeWork DigitalDocument">
+                    <div class="input-row">
+                        <div class="input-col" data-hide-for="Blog">
+                            <div class="meta-label">Author Name</div>
+                            <input type="text" id="schema-author" placeholder="Tesla Mechanical Designs" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Publisher Organization</div>
+                            <input type="text" id="schema-publisher" placeholder="Tesla Mechanical Designs" />
+                        </div>
+                        <div class="input-col" data-hide-for="Blog">
+                            <div class="meta-label">Date Published</div>
+                            <input type="date" id="schema-date-published" />
+                        </div>
+                        <div class="input-col" data-hide-for="Blog">
+                            <div class="meta-label">Date Modified</div>
+                            <input type="date" id="schema-date-modified" />
+                        </div>
+                    </div>
+                    <div class="input-row hidden" id="schema-extra-meta-row">
+                        <div class="input-col">
+                            <div class="meta-label" id="schema-extra-meta-label">Encoding Format / Proficiency Level</div>
+                            <input type="text" id="schema-extra-meta" placeholder="e.g. application/pdf or Expert" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Group: Service Details -->
+                <div class="schema-dynamic-group hidden" data-schema-types="Service">
+                    <div class="input-row">
+                        <div class="input-col">
+                            <div class="meta-label">Service Type</div>
+                            <input type="text" id="schema-service-type" placeholder="e.g. Mechanical Component 3D CAD Modeling" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Provider Organization</div>
+                            <input type="text" id="schema-provider-name" placeholder="Tesla Mechanical Designs" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Provider URL</div>
+                            <input type="text" id="schema-provider-url" placeholder="https://www.teslamechanicaldesigns.com/" />
+                        </div>
+                    </div>
+                    <div class="input-row">
+                        <div class="input-col">
+                            <div class="meta-label">Service Outputs (Comma-separated Things)</div>
+                            <input type="text" id="schema-service-outputs" placeholder="Parametric Component Models, Machined Part Models, 2D Drawings" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Area Served (Comma-separated Countries)</div>
+                            <input type="text" id="schema-area-served" placeholder="United States, United Kingdom, Australia, Canada, India" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Group: Corporation / LocalBusiness / PostalAddress -->
+                <div class="schema-dynamic-group hidden" data-schema-types="Corporation LocalBusiness PostalAddress">
+                    <div class="input-row" id="schema-org-fields-row">
+                        <div class="input-col">
+                            <div class="meta-label">Legal Name</div>
+                            <input type="text" id="schema-legal-name" placeholder="Tesla Mechanical Designs LLC" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Telephone</div>
+                            <input type="text" id="schema-phone" placeholder="+1-800-555-0199" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Email</div>
+                            <input type="text" id="schema-email" placeholder="info@teslamechanicaldesigns.com" />
+                        </div>
+                    </div>
+                    <div class="input-row hidden" id="schema-localbiz-row">
+                        <div class="input-col">
+                            <div class="meta-label">Price Range</div>
+                            <input type="text" id="schema-price-range" placeholder="$$$" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Opening Hours</div>
+                            <input type="text" id="schema-opening-hours" placeholder="Mo-Fr 09:00-18:00" />
+                        </div>
+                    </div>
+                    <div class="input-row">
+                        <div class="input-col" style="flex: 2;">
+                            <div class="meta-label">Street Address</div>
+                            <input type="text" id="schema-street" placeholder="100 Innovation Drive" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">City (Locality)</div>
+                            <input type="text" id="schema-city" placeholder="Houston" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">State / Region</div>
+                            <input type="text" id="schema-region" placeholder="TX" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Postal Code</div>
+                            <input type="text" id="schema-postal" placeholder="77002" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Country</div>
+                            <input type="text" id="schema-country" placeholder="US" />
+                        </div>
+                    </div>
+                    <div id="schema-sameas-wrap">
+                        <div class="meta-label">Social Profiles (sameAs URLs, comma or newline separated)</div>
+                        <textarea id="schema-same-as" style="height: 60px;" placeholder="https://www.linkedin.com/company/..., https://www.facebook.com/..."></textarea>
+                    </div>
+                </div>
+
+                <!-- Group: WebSite / WebPage / CollectionPage / Blog -->
+                <div class="schema-dynamic-group hidden" data-schema-types="WebSite WebPage CollectionPage Blog">
+                    <div class="input-row">
+                        <div class="input-col">
+                            <div class="meta-label">Language (inLanguage)</div>
+                            <input type="text" id="schema-in-lang" value="en-US" placeholder="en-US" />
+                        </div>
+                        <div class="input-col" id="schema-search-url-wrap">
+                            <div class="meta-label">Site Search URL Template (WebSite SearchAction)</div>
+                            <input type="text" id="schema-search-url" placeholder="https://www.example.com/search?q={search_term_string}" />
+                        </div>
+                        <div class="input-col" id="schema-ispartof-wrap">
+                            <div class="meta-label">Parent WebSite @id / URL (isPartOf)</div>
+                            <input type="text" id="schema-is-part-of" placeholder="https://www.teslamechanicaldesigns.com/#website" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Group: BreadcrumbList -->
+                <div class="schema-dynamic-group hidden" data-schema-types="BreadcrumbList">
+                    <div class="meta-label">Breadcrumb Items (One per line: <code>Label | URL</code>)</div>
+                    <textarea id="schema-breadcrumbs" style="height: 110px;" placeholder="Home | https://www.teslamechanicaldesigns.com/&#10;Services | https://www.teslamechanicaldesigns.com/services&#10;Mechanical Part Modeling | https://www.teslamechanicaldesigns.com/mechanical-part-modelling-services.php"></textarea>
+                </div>
+
+                <!-- Group: FAQPage -->
+                <div class="schema-dynamic-group hidden" data-schema-types="FAQPage">
+                    <div class="meta-label" style="display:flex; justify-content:space-between; align-items:center;">
+                        <span>FAQ Questions &amp; Answers</span>
+                        <button type="button" id="schema-add-faq-btn" class="btn secondary" style="padding:4px 10px; font-size:11px;">+ Add Q&amp;A</button>
+                    </div>
+                    <div id="schema-faq-list" style="display:flex; flex-direction:column; gap:10px; margin-bottom:14px;"></div>
+                </div>
+
+                <!-- Group: VideoObject -->
+                <div class="schema-dynamic-group hidden" data-schema-types="VideoObject">
+                    <div class="input-row">
+                        <div class="input-col">
+                            <div class="meta-label">Upload Date</div>
+                            <input type="date" id="schema-video-upload-date" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Duration (ISO 8601)</div>
+                            <input type="text" id="schema-video-duration" placeholder="PT2M30S" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Content URL (MP4)</div>
+                            <input type="text" id="schema-video-content-url" placeholder="https://www.example.com/videos/demo.mp4" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Embed URL (YouTube / Vimeo)</div>
+                            <input type="text" id="schema-video-embed-url" placeholder="https://www.youtube.com/embed/..." />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Group: JobPosting -->
+                <div class="schema-dynamic-group hidden" data-schema-types="JobPosting">
+                    <div class="input-row">
+                        <div class="input-col">
+                            <div class="meta-label">Hiring Organization</div>
+                            <input type="text" id="schema-job-org" placeholder="Tesla Mechanical Designs" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Employment Type</div>
+                            <select id="schema-job-type">
+                                <option value="FULL_TIME">FULL_TIME</option>
+                                <option value="PART_TIME">PART_TIME</option>
+                                <option value="CONTRACTOR">CONTRACTOR</option>
+                                <option value="INTERN">INTERN</option>
+                            </select>
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Date Posted</div>
+                            <input type="date" id="schema-job-posted" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Valid Through</div>
+                            <input type="date" id="schema-job-valid-through" />
+                        </div>
+                    </div>
+                    <div class="input-row" style="align-items: center;">
+                        <div class="input-col">
+                            <div class="meta-label">Job City</div>
+                            <input type="text" id="schema-job-city" placeholder="Ahmedabad" />
+                        </div>
+                        <div class="input-col">
+                            <div class="meta-label">Job Country</div>
+                            <input type="text" id="schema-job-country" placeholder="IN" />
+                        </div>
+                        <div class="input-col" style="padding-top: 16px;">
+                            <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-navy); cursor:pointer;">
+                                <input type="checkbox" id="schema-job-remote" style="width:auto;" /> Remote Work (TELECOMMUTE)
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Group: Thing -->
+                <div class="schema-dynamic-group hidden" data-schema-types="Thing">
+                    <div class="meta-label">Reference URLs (sameAs — Wikipedia / Wikidata, comma separated)</div>
+                    <input type="text" id="schema-thing-sameas" placeholder="https://en.wikipedia.org/wiki/Computer-aided_design" />
+                </div>
+
+                <div class="button-group" style="margin-top: 10px;">
                     <button id="schema-gen-btn" class="btn primary">📄 Generate JSON-LD Code</button>
                     <button id="schema-clear-btn" class="btn secondary">Reset Form</button>
                 </div>
@@ -388,7 +628,7 @@
 
             <div id="schema-results-container" class="hidden">
                 <div class="results-header">
-                    <div class="results-title">Validated Google JSON-LD Code</div>
+                    <div class="results-title">Validated Schema.org JSON-LD Code</div>
                     <button id="schema-copy-btn" class="btn download">Copy Code to Clipboard</button>
                 </div>
                 <div id="schema-code-preview" class="code-preview"></div>
@@ -460,16 +700,20 @@
 
             <div class="card">
                 <div class="meta-label">Video or Reel URL</div>
-                <div class="input-row">
+                <div class="input-row" style="margin-bottom: 0;">
                     <input type="text" id="video-url-input" placeholder="https://www.youtube.com/watch?v=... or https://www.instagram.com/reel/..." style="flex: 1;" />
                     <button id="video-fetch-btn" class="btn primary">🎬 Fetch Video Info</button>
+                    <button id="video-clear-btn" class="btn secondary">Clear</button>
                 </div>
                 <div id="video-status" class="status-text hidden"></div>
             </div>
 
             <div id="video-results-container" class="hidden">
                 <div class="video-preview-card">
-                    <img id="video-thumb-img" src="" alt="Thumbnail" class="video-thumb">
+                    <div style="display:flex; flex-direction:column; gap:10px; width:260px; flex-shrink:0;">
+                        <img id="video-thumb-img" src="" alt="Thumbnail" class="video-thumb" style="width:100%;">
+                        <video id="video-player-preview" controls class="hidden" style="width:100%; max-height:220px; border-radius:8px; background:#000;"></video>
+                    </div>
                     <div class="video-meta-col">
                         <h2 id="video-title" style="font-size: 18px; font-weight: 700; color: var(--text-navy-deep); margin-bottom: 8px;"></h2>
                         <div style="font-family: var(--font-mono); font-size: 13px; color: var(--text-muted); line-height: 1.8;">
@@ -478,9 +722,15 @@
                             <div><strong>Source:</strong> <a id="video-source-link" href="" target="_blank" style="color: var(--brand-cobalt);">Open Original ↗</a></div>
                         </div>
 
+                        <div class="button-group" style="margin-top: 14px;">
+                            <a id="video-primary-download-btn" href="#" target="_blank" rel="noopener" class="btn primary hidden">⬇ Download Video</a>
+                            <button id="video-copy-url-btn" type="button" class="btn secondary hidden">📋 Copy Video Link</button>
+                        </div>
+
                         <div style="margin-top: 16px;">
-                            <div class="meta-label">Available Stream Formats</div>
+                            <div class="meta-label">Available Resolutions &amp; Streams</div>
                             <div id="video-formats-list" class="button-group" style="margin-top: 6px;"></div>
+                            <div id="video-download-note" style="font-size: 11px; color: var(--text-muted); margin-top: 8px;"></div>
                         </div>
                     </div>
                 </div>
@@ -498,11 +748,30 @@
             </div>
 
             <div class="card">
+                <div style="background: var(--bg-subtle); border: 1px dashed var(--border-color); border-radius: 8px; padding: 14px 16px; margin-bottom: 18px;">
+                    <div class="meta-label" style="margin-bottom: 8px;">
+                        <span>Option A — Auto-Load Page URLs from /robots.txt or sitemap.xml</span>
+                        <span id="checklist-discover-badge" style="color: var(--brand-cobalt);">Automatic Discovery</span>
+                    </div>
+                    <div class="input-row" style="margin-bottom: 0; align-items: center;">
+                        <input type="text" id="checklist-auto-source" style="flex: 2.5;" placeholder="https://www.teslamechanicaldesigns.com/robots.txt  or  https://www.example.com/sitemap.xml" />
+                        <select id="checklist-auto-limit" style="width: 130px; flex-shrink: 0;">
+                            <option value="15">Max 15 URLs</option>
+                            <option value="30" selected>Max 30 URLs</option>
+                            <option value="50">Max 50 URLs</option>
+                            <option value="100">Max 100 URLs</option>
+                        </select>
+                        <button type="button" id="checklist-load-source-btn" class="btn download">📥 Load URLs</button>
+                        <button type="button" id="checklist-auto-run-btn" class="btn primary">⚡ Fetch &amp; Audit</button>
+                    </div>
+                    <div id="checklist-discover-status" class="status-text hidden" style="margin-top: 8px;"></div>
+                </div>
+
                 <div class="meta-label">
-                    <span>Website URL(s) to Audit (1 or up to 30 URLs — automatically cleans tree/spaces)</span>
+                    <span>Option B — Manual / Loaded URL Queue (1 or up to 100 URLs — automatically cleans tree/spaces)</span>
                     <span id="checklist-url-count">0 URLs</span>
                 </div>
-                <textarea id="checklist-url-input" style="height: 110px;" placeholder="https://www.teslamechanicaldesigns.com/&#10;https://www.teslamechanicaldesigns.com/3d-modeling-services.php"></textarea>
+                <textarea id="checklist-url-input" style="height: 120px;" placeholder="https://www.teslamechanicaldesigns.com/&#10;https://www.teslamechanicaldesigns.com/3d-modeling-services.php"></textarea>
                 <div class="button-group">
                     <button id="checklist-run-btn" class="btn primary">✅ Run Full Checklist</button>
                     <button id="checklist-clear-btn" class="btn secondary">Clear</button>

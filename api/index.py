@@ -4,12 +4,14 @@ import re
 import csv
 import json
 import time
+import socket
+import ipaddress
 import urllib.parse
 from datetime import datetime
 from urllib.parse import urljoin, urlparse
 from xml.sax.saxutils import escape as xml_escape
 
-from flask import Flask, request, jsonify, send_file
+from flask import Flask, request, jsonify, send_file, Response, redirect
 from flask_cors import CORS
 import requests
 from bs4 import BeautifulSoup
@@ -829,49 +831,283 @@ def api_backlink_finder():
 @app.route("/api/schema-gen", methods=["POST"])
 def api_schema_gen():
     data = request.get_json(silent=True) or {}
-    schema_type = data.get("schema_type", "Article")
-    headline = data.get("headline", "").strip() or "Untitled Document"
-    description = data.get("description", "").strip()
-    author = data.get("author", "").strip() or "Tesla Mechanical Designs"
-    page_url = data.get("url", "").strip() or "https://www.teslamechanicaldesigns.com"
-    image_url = data.get("image", "").strip() or "https://www.teslamechanicaldesigns.com/images/hero.webp"
-    publisher = data.get("publisher", "").strip() or "Tesla Mechanical Designs"
-    date_published = data.get("date_published", "").strip() or datetime.utcnow().strftime("%Y-%m-%d")
+    schema_type = (data.get("schema_type") or "Article").strip()
+    headline = (data.get("headline") or "").strip()
+    description = (data.get("description") or "").strip()
+    author = (data.get("author") or "").strip()
+    page_url = (data.get("url") or "").strip()
+    image_url = (data.get("image") or "").strip()
+    publisher = (data.get("publisher") or author or "").strip()
+    date_published = (data.get("date_published") or "").strip() or datetime.utcnow().strftime("%Y-%m-%d")
+    date_modified = (data.get("date_modified") or "").strip() or date_published
+    entity_id = (data.get("entity_id") or "").strip()
 
-    if schema_type == "Article":
-        schema_obj = {
+    def _clean(obj):
+        if isinstance(obj, dict):
+            return {k: v for k, v in ((k, _clean(v)) for k, v in obj.items()) if v not in (None, "", [], {})}
+        if isinstance(obj, list):
+            return [x for x in (_clean(i) for i in obj) if x not in (None, "", [], {})]
+        return obj
+
+    def _build_address():
+        return _clean({
+            "@type": "PostalAddress",
+            "streetAddress": (data.get("street") or "").strip(),
+            "addressLocality": (data.get("city") or "").strip(),
+            "addressRegion": (data.get("region") or "").strip(),
+            "postalCode": (data.get("postal_code") or "").strip(),
+            "addressCountry": (data.get("country") or "").strip(),
+        })
+
+    addr_obj = _build_address()
+    has_addr = len(addr_obj) > 1  # more than just @type
+
+    same_as_raw = data.get("same_as") or ""
+    if isinstance(same_as_raw, str):
+        same_as_list = [s.strip() for s in re.split(r"[\n,]+", same_as_raw) if s.strip()]
+    elif isinstance(same_as_raw, list):
+        same_as_list = [str(s).strip() for s in same_as_raw if str(s).strip()]
+    else:
+        same_as_list = []
+
+    if schema_type in ("Article", "TechArticle", "CreativeWork", "DigitalDocument"):
+        base = {
             "@context": "https://schema.org",
-            "@type": "Article",
-            "mainEntityOfPage": {
-                "@type": "WebPage",
-                "@id": page_url
-            },
-            "headline": headline,
+            "@type": schema_type,
+            "@id": entity_id or (f"{page_url}#{schema_type.lower()}" if page_url else ""),
+            "mainEntityOfPage": {"@type": "WebPage", "@id": page_url} if page_url else None,
+            "headline": headline or "Untitled Document",
+            "name": headline or "Untitled Document",
             "description": description,
+            "url": page_url,
             "image": image_url,
-            "author": {
-                "@type": "Person",
-                "name": author
-            },
-            "publisher": {
+            "author": {"@type": "Person", "name": author} if author else None,
+            "publisher": _clean({
                 "@type": "Organization",
                 "name": publisher,
-                "logo": {
-                    "@type": "ImageObject",
-                    "url": image_url
-                }
-            },
+                "logo": {"@type": "ImageObject", "url": image_url} if image_url else None,
+            }) if publisher else None,
             "datePublished": date_published,
-            "dateModified": date_published
+            "dateModified": date_modified,
         }
-    else:
+        extra_meta = (data.get("extra_meta") or "").strip()
+        if schema_type == "TechArticle" and extra_meta:
+            base["proficiencyLevel"] = extra_meta
+        if schema_type == "DigitalDocument":
+            base["encodingFormat"] = extra_meta or "application/pdf"
+        schema_obj = _clean(base)
+
+    elif schema_type == "Blog":
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": "Blog",
+            "@id": entity_id or (f"{page_url}#blog" if page_url else ""),
+            "name": headline or "Company Blog",
+            "description": description,
+            "url": page_url,
+            "inLanguage": (data.get("in_language") or "en-US").strip(),
+            "publisher": _clean({
+                "@type": "Organization",
+                "name": publisher or author,
+                "logo": {"@type": "ImageObject", "url": image_url} if image_url else None,
+            }) if (publisher or author) else None,
+        })
+
+    elif schema_type == "Service":
+        areas = [a.strip() for a in str(data.get("area_served") or "").split(",") if a.strip()]
+        outputs = [o.strip() for o in str(data.get("service_outputs") or "").split(",") if o.strip()]
+        prov_name = (data.get("provider_name") or author or "").strip()
+        prov_url = (data.get("provider_url") or "").strip()
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": "Service",
+            "@id": entity_id or (f"{page_url}#service" if page_url else ""),
+            "name": headline or "Professional Service",
+            "serviceType": (data.get("service_type") or headline or "").strip(),
+            "description": description,
+            "url": page_url,
+            "image": image_url,
+            "mainEntityOfPage": page_url,
+            "provider": _clean({"@type": "Organization", "name": prov_name, "url": prov_url}) if prov_name else None,
+            "serviceOutput": [{"@type": "Thing", "name": o} for o in outputs],
+            "areaServed": [{"@type": "Country", "name": a} for a in areas],
+        })
+
+    elif schema_type in ("Corporation", "LocalBusiness"):
+        org_obj = {
+            "@context": "https://schema.org",
+            "@type": schema_type,
+            "@id": entity_id or (f"{page_url}#{schema_type.lower()}" if page_url else ""),
+            "name": headline or "Organization Name",
+            "legalName": (data.get("legal_name") or "").strip(),
+            "description": description,
+            "url": page_url,
+            "logo": image_url,
+            "image": image_url if schema_type == "LocalBusiness" else "",
+            "telephone": (data.get("phone") or "").strip(),
+            "email": (data.get("email") or "").strip(),
+            "address": addr_obj if has_addr else None,
+            "sameAs": same_as_list,
+        }
+        if schema_type == "LocalBusiness":
+            org_obj["priceRange"] = (data.get("price_range") or "").strip()
+            org_obj["openingHours"] = (data.get("opening_hours") or "").strip()
+        schema_obj = _clean(org_obj)
+
+    elif schema_type == "PostalAddress":
         schema_obj = {
             "@context": "https://schema.org",
-            "@type": "WebPage",
-            "name": headline,
-            "description": description,
-            "url": page_url
+            **(addr_obj if has_addr else {"@type": "PostalAddress", "streetAddress": "Street Address", "addressLocality": "City", "addressCountry": "Country"}),
         }
+        if entity_id:
+            schema_obj["@id"] = entity_id
+
+    elif schema_type == "WebSite":
+        search_target = (data.get("search_url") or "").strip()
+        potential_action = None
+        if search_target:
+            potential_action = {
+                "@type": "SearchAction",
+                "target": {"@type": "EntryPoint", "urlTemplate": search_target},
+                "query-input": "required name=search_term_string",
+            }
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": "WebSite",
+            "@id": entity_id or (f"{page_url}#website" if page_url else ""),
+            "name": headline or "Website Name",
+            "description": description,
+            "url": page_url,
+            "inLanguage": (data.get("in_language") or "en-US").strip(),
+            "publisher": {"@type": "Organization", "name": publisher or author} if (publisher or author) else None,
+            "potentialAction": potential_action,
+        })
+
+    elif schema_type in ("WebPage", "CollectionPage"):
+        is_part_of = (data.get("is_part_of") or "").strip()
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": schema_type,
+            "@id": entity_id or (f"{page_url}#{schema_type.lower()}" if page_url else ""),
+            "name": headline or schema_type,
+            "description": description,
+            "url": page_url,
+            "inLanguage": (data.get("in_language") or "en-US").strip(),
+            "primaryImageOfPage": {"@type": "ImageObject", "url": image_url} if image_url else None,
+            "isPartOf": {"@type": "WebSite", "@id": is_part_of} if is_part_of else None,
+        })
+
+    elif schema_type == "BreadcrumbList":
+        raw_crumbs = str(data.get("breadcrumbs") or "").strip()
+        crumb_items = []
+        for pos, line in enumerate([l.strip() for l in raw_crumbs.splitlines() if l.strip()], 1):
+            parts = [p.strip() for p in line.split("|", 1)]
+            c_name = parts[0] if parts else f"Step {pos}"
+            c_url = parts[1] if len(parts) > 1 else ""
+            crumb_items.append(_clean({
+                "@type": "ListItem",
+                "position": pos,
+                "name": c_name,
+                "item": c_url,
+            }))
+        if not crumb_items:
+            crumb_items = [{"@type": "ListItem", "position": 1, "name": headline or "Home", "item": page_url or "https://www.example.com/"}]
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "@id": entity_id or (f"{page_url}#breadcrumb" if page_url else ""),
+            "itemListElement": crumb_items,
+        })
+
+    elif schema_type == "FAQPage":
+        raw_faqs = data.get("faqs") or []
+        faq_entities = []
+        for q_item in raw_faqs:
+            if isinstance(q_item, dict):
+                q_txt = str(q_item.get("question") or "").strip()
+                a_txt = str(q_item.get("answer") or "").strip()
+                if q_txt and a_txt:
+                    faq_entities.append({
+                        "@type": "Question",
+                        "name": q_txt,
+                        "acceptedAnswer": {"@type": "Answer", "text": a_txt},
+                    })
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "@id": entity_id or (f"{page_url}#faq" if page_url else ""),
+            "url": page_url,
+            "mainEntity": faq_entities,
+        })
+
+    elif schema_type == "VideoObject":
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": "VideoObject",
+            "@id": entity_id or (f"{page_url}#video" if page_url else ""),
+            "name": headline or "Video Title",
+            "description": description or headline,
+            "thumbnailUrl": image_url,
+            "uploadDate": (data.get("upload_date") or date_published).strip(),
+            "duration": (data.get("duration") or "").strip(),
+            "contentUrl": (data.get("content_url") or "").strip(),
+            "embedUrl": (data.get("embed_url") or "").strip(),
+            "url": page_url,
+        })
+
+    elif schema_type == "JobPosting":
+        job_org = (data.get("job_org") or publisher or author or "Company Name").strip()
+        job_city = (data.get("job_city") or "").strip()
+        job_country = (data.get("job_country") or "").strip()
+        is_remote = bool(data.get("job_remote"))
+        job_loc = None
+        if job_city or job_country:
+            job_loc = {
+                "@type": "Place",
+                "address": _clean({
+                    "@type": "PostalAddress",
+                    "addressLocality": job_city,
+                    "addressCountry": job_country,
+                }),
+            }
+        job_obj = {
+            "@context": "https://schema.org",
+            "@type": "JobPosting",
+            "@id": entity_id or (f"{page_url}#job" if page_url else ""),
+            "title": headline or "Job Opening",
+            "description": description or headline,
+            "datePosted": (data.get("date_posted") or date_published).strip(),
+            "validThrough": (data.get("valid_through") or "").strip(),
+            "employmentType": (data.get("employment_type") or "FULL_TIME").strip(),
+            "hiringOrganization": _clean({"@type": "Organization", "name": job_org, "sameAs": page_url}),
+            "jobLocation": job_loc,
+            "url": page_url,
+        }
+        if is_remote:
+            job_obj["jobLocationType"] = "TELECOMMUTE"
+        schema_obj = _clean(job_obj)
+
+    elif schema_type == "Thing":
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": "Thing",
+            "@id": entity_id,
+            "name": headline or "Subject / Concept",
+            "description": description,
+            "url": page_url,
+            "sameAs": same_as_list[0] if len(same_as_list) == 1 else (same_as_list or None),
+        })
+
+    else:
+        schema_obj = _clean({
+            "@context": "https://schema.org",
+            "@type": schema_type,
+            "@id": entity_id,
+            "name": headline or schema_type,
+            "description": description,
+            "url": page_url,
+            "image": image_url,
+        })
 
     json_ld_string = json.dumps(schema_obj, indent=2)
     html_snippet = f'<script type="application/ld+json">\n{json_ld_string}\n</script>'
@@ -1032,6 +1268,60 @@ def api_shorts_hunter():
 # -------------------------------------------------------------
 # 7. TOOL: UNIVERSAL VIDEO DOWNLOADER (FROM UNIVERSAL_DOWNLOADER.PY)
 # -------------------------------------------------------------
+def _is_safe_public_url(target_url):
+    try:
+        p = urlparse(target_url)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return False
+        infos = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        for _, _, _, _, sockaddr in infos:
+            ip_obj = ipaddress.ip_address(sockaddr[0])
+            if not ip_obj.is_global:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+@app.route("/api/video-proxy-download", methods=["GET"])
+def api_video_proxy_download():
+    target_url = (request.args.get("url") or "").strip()
+    filename = re.sub(r"[^A-Za-z0-9._-]+", "_", (request.args.get("filename") or "video.mp4").strip())[:80] or "video.mp4"
+    if not _is_safe_public_url(target_url):
+        return jsonify({"error": "Invalid or disallowed stream URL"}), 400
+    try:
+        upstream = requests.get(target_url, headers={"User-Agent": HEADERS["User-Agent"]}, stream=True, timeout=20, allow_redirects=True)
+        if not _is_safe_public_url(upstream.url):
+            upstream.close()
+            return jsonify({"error": "Disallowed redirect target"}), 400
+        ctype = (upstream.headers.get("Content-Type") or "video/mp4").split(";")[0].strip().lower()
+        if ctype.startswith("text/") or "html" in ctype:
+            upstream.close()
+            return redirect(target_url, code=302)
+        clen = int(upstream.headers.get("Content-Length") or 0)
+        if os.environ.get("VERCEL") and clen > 4_000_000:
+            upstream.close()
+            return redirect(target_url, code=302)
+
+        def _gen():
+            try:
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    if chunk:
+                        yield chunk
+            finally:
+                upstream.close()
+
+        resp_headers = {
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Type": ctype if (ctype.startswith("video/") or ctype.startswith("audio/") or "octet-stream" in ctype) else "video/mp4",
+        }
+        if clen:
+            resp_headers["Content-Length"] = str(clen)
+        return Response(_gen(), headers=resp_headers, direct_passthrough=True)
+    except Exception as e:
+        return jsonify({"error": f"Stream proxy failed: {str(e)}"}), 502
+
+
 @app.route("/api/video-downloader", methods=["POST"])
 def api_video_downloader():
     data = request.get_json(silent=True) or {}
@@ -1044,40 +1334,111 @@ def api_video_downloader():
 
     try:
         ydl_opts = {
-            'quiet': True,
-            'no_warnings': True,
-            'skip_download': True,
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "noplaylist": True,
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
-            title = info.get("title", "Untitled Video")
-            thumbnail = info.get("thumbnail", "")
-            duration = info.get("duration", 0)
-            uploader = info.get("uploader", info.get("channel", "Unknown Channel"))
+            title = info.get("title") or "Untitled Video"
+            thumbnail = info.get("thumbnail") or ""
+            duration = info.get("duration") or 0
+            uploader = info.get("uploader") or info.get("channel") or "Unknown Channel"
 
             mins = int(duration // 60) if duration else 0
             secs = int(duration % 60) if duration else 0
             duration_str = f"{mins}:{secs:02d}" if duration else "N/A"
+            safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", title).strip("_")[:55] or "video"
 
-            formats = []
-            direct_video_url = None
-            if "formats" in info:
-                for f in info["formats"]:
-                    ext = f.get("ext", "mp4")
-                    height = f.get("height")
-                    f_url = f.get("url")
-                    if f_url and ext in ["mp4", "webm"]:
-                        if height and height >= 360:
-                            formats.append({
-                                "resolution": f"{height}p",
-                                "ext": ext,
-                                "url": f_url
-                            })
-                            if not direct_video_url or height == 720:
-                                direct_video_url = f_url
+            combined = []
+            video_only = []
+            audio_only = []
+            seen_keys = set()
 
-            if not direct_video_url:
-                direct_video_url = info.get("url", "")
+            raw_formats = list(info.get("formats") or [])
+            if not raw_formats and info.get("url"):
+                raw_formats = [{"url": info["url"], "ext": info.get("ext", "mp4"), "height": info.get("height"), "vcodec": "unknown", "acodec": "unknown", "protocol": "https"}]
+
+            for f in raw_formats:
+                f_url = f.get("url")
+                if not f_url:
+                    continue
+                proto = (f.get("protocol") or "").lower()
+                if "m3u8" in proto or "dash" in proto or f_url.lower().endswith(".m3u8"):
+                    continue
+                ext = (f.get("ext") or "mp4").lower()
+                vcodec = (f.get("vcodec") or "").lower()
+                acodec = (f.get("acodec") or "").lower()
+                height = f.get("height") or 0
+                fsize = int(f.get("filesize") or f.get("filesize_approx") or 0)
+                has_v = vcodec != "none"
+                has_a = acodec != "none"
+                res_label = f"{height}p" if height else (f.get("format_note") or "Original")
+                fname = f"{safe_stem}_{res_label}.{ext}"
+                proxy_url = (
+                    f"/api/video-proxy-download?url={urllib.parse.quote(f_url, safe='')}&filename={urllib.parse.quote(fname, safe='')}"
+                    if (not os.environ.get("VERCEL") or (0 < fsize <= 4_000_000))
+                    else ""
+                )
+                entry = {
+                    "resolution": res_label,
+                    "height": height,
+                    "ext": ext,
+                    "url": f_url,
+                    "proxy_url": proxy_url,
+                    "filename": fname,
+                    "filesize_mb": round(fsize / (1024 * 1024), 1) if fsize else None,
+                    "has_audio": has_a,
+                    "has_video": has_v,
+                }
+                if has_v and has_a and ext in ("mp4", "webm", "mov", "mkv"):
+                    key = ("comb", height, ext)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        combined.append(entry)
+                elif has_v and not has_a and ext in ("mp4", "webm"):
+                    key = ("vonly", height, ext)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        video_only.append(entry)
+                elif has_a and not has_v and ext in ("m4a", "mp3", "webm", "opus"):
+                    key = ("aonly", ext)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        audio_only.append(entry)
+
+            combined.sort(key=lambda x: (x["height"], 1 if x["ext"] == "mp4" else 0), reverse=True)
+            video_only.sort(key=lambda x: (x["height"], 1 if x["ext"] == "mp4" else 0), reverse=True)
+
+            max_comb_h = combined[0]["height"] if combined else 0
+            extra_hd = [v for v in video_only if v["height"] > max_comb_h][:3]
+            final_formats = combined[:4] + extra_hd + audio_only[:1]
+
+            # Fallback if only direct url or requested_formats available
+            direct_video_url = (
+                (combined[0]["url"] if combined else "")
+                or (final_formats[0]["url"] if final_formats else "")
+                or info.get("url")
+                or ""
+            )
+            best_proxy_url = (
+                (combined[0]["proxy_url"] if combined else "")
+                or (final_formats[0]["proxy_url"] if final_formats else "")
+            )
+            if not final_formats and direct_video_url:
+                fn = f"{safe_stem}.mp4"
+                final_formats = [{
+                    "resolution": "Best",
+                    "height": info.get("height") or 0,
+                    "ext": info.get("ext", "mp4"),
+                    "url": direct_video_url,
+                    "proxy_url": best_proxy_url,
+                    "filename": fn,
+                    "filesize_mb": None,
+                    "has_audio": True,
+                    "has_video": True,
+                }]
 
             return jsonify({
                 "title": title,
@@ -1086,10 +1447,15 @@ def api_video_downloader():
                 "uploader": uploader,
                 "source_url": url,
                 "download_url": direct_video_url,
-                "formats": formats[:6]
+                "proxy_download_url": best_proxy_url,
+                "filename": f"{safe_stem}.mp4",
+                "formats": final_formats,
             })
     except Exception as e:
-        return jsonify({"error": f"Failed to extract video: {str(e)}"}), 500
+        err_msg = str(e)
+        if "confirm you" in err_msg.lower() or "bot" in err_msg.lower():
+            err_msg += " — Note: YouTube often blocks cloud server IPs. Use run_local.bat on your PC for direct downloads."
+        return jsonify({"error": f"Failed to extract video: {err_msg}"}), 500
 
 
 # -------------------------------------------------------------
@@ -1099,6 +1465,100 @@ def api_video_downloader():
 def api_full_checklist_audit():
     data = request.get_json(silent=True) or {}
     action = data.get("action", "audit")
+
+    if action == "discover_urls":
+        raw_src = (data.get("source_url") or data.get("url") or "").strip()
+        if not raw_src:
+            return jsonify({"error": "Please enter a website URL, /robots.txt URL, or sitemap URL."}), 400
+        if not raw_src.startswith("http://") and not raw_src.startswith("https://"):
+            raw_src = "https://" + raw_src
+        max_urls = min(max(int(data.get("max_urls", 30)), 1), 100)
+
+        p_src = urlparse(raw_src)
+        origin = f"{p_src.scheme}://{p_src.netloc}"
+        path_lower = p_src.path.lower()
+
+        media_exts = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".pdf", ".css", ".js", ".ico", ".mp4", ".zip")
+        discovered = []
+        seen_urls = set()
+        total_found = 0
+        sitemaps_checked = []
+        visited_sitemaps = set()
+        robots_checked = None
+        blocked_err = None
+
+        def _crawl_sitemap(sm_url, depth=0):
+            nonlocal total_found, blocked_err
+            if depth > 2 or sm_url in visited_sitemaps or len(visited_sitemaps) >= 12:
+                return
+            visited_sitemaps.add(sm_url)
+            try:
+                r_x = requests.get(sm_url, headers=HEADERS, timeout=7, allow_redirects=True)
+                if r_x.status_code in (401, 403, 429):
+                    blocked_err = f"HTTP {r_x.status_code} while fetching {sm_url}"
+                    return
+                if r_x.status_code != 200:
+                    return
+                sitemaps_checked.append(sm_url)
+                txt = r_x.text
+                is_idx = "<sitemapindex" in txt[:2000].lower()
+                if is_idx:
+                    locs = [l.strip() for l in re.findall(r"<loc>(.*?)</loc>", txt) if l.strip()]
+                    for child_sm in locs[:8]:
+                        if len(discovered) >= max_urls:
+                            break
+                        _crawl_sitemap(child_sm, depth + 1)
+                else:
+                    locs = [l.strip() for l in re.findall(r"<loc>(.*?)</loc>", txt) if l.strip()]
+                    for page_u in locs:
+                        clean_path = urlparse(page_u).path.lower()
+                        if clean_path.endswith(media_exts):
+                            continue
+                        total_found += 1
+                        if page_u not in seen_urls and len(discovered) < max_urls:
+                            seen_urls.add(page_u)
+                            discovered.append(page_u)
+            except Exception:
+                pass
+
+        sitemap_candidates = []
+        if path_lower.endswith(".xml") or ("sitemap" in path_lower and not path_lower.endswith("/robots.txt")):
+            sitemap_candidates.append(raw_src)
+        else:
+            rob_url = raw_src if path_lower.endswith("/robots.txt") else f"{origin}/robots.txt"
+            robots_checked = rob_url
+            try:
+                r_r = requests.get(rob_url, headers=HEADERS, timeout=6, allow_redirects=True)
+                if r_r.status_code in (401, 403, 429):
+                    blocked_err = f"HTTP {r_r.status_code} while fetching {rob_url}"
+                elif r_r.status_code == 200:
+                    for ln in r_r.text.splitlines():
+                        s_ln = ln.strip()
+                        if s_ln.lower().startswith("sitemap:"):
+                            sm_link = s_ln.split(":", 1)[1].strip()
+                            if sm_link and sm_link not in sitemap_candidates:
+                                sitemap_candidates.append(sm_link)
+            except Exception:
+                pass
+            if not sitemap_candidates:
+                sitemap_candidates = [f"{origin}/sitemap.xml", f"{origin}/sitemap_index.xml"]
+
+        for cand in sitemap_candidates[:6]:
+            if len(discovered) >= max_urls:
+                break
+            _crawl_sitemap(cand, depth=0)
+
+        if not discovered:
+            err_msg = blocked_err or "No page URLs found in robots.txt or sitemap.xml for this URL. Try entering a direct sitemap.xml URL or paste URLs manually below."
+            return jsonify({"error": err_msg}), 400
+
+        return jsonify({
+            "source_used": raw_src,
+            "robots_url": robots_checked,
+            "sitemaps_checked": sitemaps_checked,
+            "total_found": total_found,
+            "urls": discovered,
+        })
 
     if action == "export_batch_excel":
         batch_results = data.get("results", [])

@@ -511,6 +511,120 @@ document.getElementById("backlink-clear-btn")?.addEventListener("click", () => {
 // ========================================================
 let currentSchemaCode = "";
 
+const SCHEMA_USAGE_HINTS = {
+    Corporation: "Checklist usage: Home (Company Entity)",
+    LocalBusiness: "Checklist usage: Home / Office Location",
+    PostalAddress: "Checklist usage: Home / Address Block",
+    WebSite: "Checklist usage: Home (Sitewide Root)",
+    WebPage: "Checklist usage: Standard / Informational Pages",
+    CollectionPage: "Checklist usage: Services / Case Study / Infographics / Resources Landing",
+    BreadcrumbList: "Checklist usage: Required on All Internal Pages",
+    Service: "Checklist usage: Service Pages",
+    Article: "Checklist usage: Blog Posts",
+    TechArticle: "Checklist usage: Case Study / Portfolio Pages",
+    Blog: "Checklist usage: Blog Landing",
+    CreativeWork: "Checklist usage: Infographics Pages",
+    DigitalDocument: "Checklist usage: Case Study / Portfolio / Infographics PDF Pages",
+    FAQPage: "Checklist usage: Any Page with FAQ Section (Conditional)",
+    VideoObject: "Checklist usage: Any Page with Embedded Video (Conditional)",
+    JobPosting: "Checklist usage: Careers Pages",
+    Thing: "Checklist usage: Home / Service Concepts & Topics"
+};
+
+function addSchemaFaqRow(q = "", a = "") {
+    const list = document.getElementById("schema-faq-list");
+    if (!list) return;
+    const row = document.createElement("div");
+    row.className = "schema-faq-row";
+    row.style.cssText = "background:var(--bg-subtle); border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:8px;";
+    row.innerHTML = `
+        <div style="display:flex; gap:8px; align-items:center;">
+            <input type="text" class="schema-faq-q" placeholder="Question (e.g. What LOD levels do you provide?)" value="${escapeHtml(q)}" style="flex:1;" />
+            <button type="button" class="btn secondary schema-faq-del" style="padding:5px 10px; font-size:11px;">✕</button>
+        </div>
+        <textarea class="schema-faq-a" style="height:56px;" placeholder="Answer...">${escapeHtml(a)}</textarea>
+    `;
+    row.querySelector(".schema-faq-del")?.addEventListener("click", () => row.remove());
+    list.appendChild(row);
+}
+
+function syncSchemaFormFields() {
+    const sel = document.getElementById("schema-type");
+    if (!sel) return;
+    const stype = sel.value;
+
+    const hintEl = document.getElementById("schema-checklist-hint");
+    if (hintEl) hintEl.textContent = SCHEMA_USAGE_HINTS[stype] || "";
+
+    document.querySelectorAll(".schema-dynamic-group").forEach(grp => {
+        const types = (grp.getAttribute("data-schema-types") || "").split(/\s+/);
+        grp.classList.toggle("hidden", !types.includes(stype));
+        grp.querySelectorAll("[data-hide-for]").forEach(el => {
+            const hideFor = (el.getAttribute("data-hide-for") || "").split(/\s+/);
+            el.classList.toggle("hidden", hideFor.includes(stype));
+        });
+    });
+
+    const headlineLabel = document.getElementById("schema-headline-label");
+    const headlineWrap = document.getElementById("schema-headline-wrap");
+    const descWrap = document.getElementById("schema-desc-wrap");
+    const pageUrlWrap = document.getElementById("schema-page-url-wrap");
+    const imgWrap = document.getElementById("schema-image-url-wrap");
+    const imgLabel = document.getElementById("schema-image-label");
+
+    const headlineMap = {
+        Corporation: "Organization / Company Name",
+        LocalBusiness: "Business Name",
+        WebSite: "Website Name",
+        Service: "Service Name",
+        JobPosting: "Job Title",
+        VideoObject: "Video Title",
+        Blog: "Blog Name",
+        Thing: "Topic / Subject Name",
+    };
+    if (headlineLabel) headlineLabel.textContent = headlineMap[stype] || "Headline / Title";
+
+    if (headlineWrap) headlineWrap.classList.toggle("hidden", stype === "PostalAddress" || stype === "BreadcrumbList" || stype === "FAQPage");
+    if (descWrap) descWrap.classList.toggle("hidden", stype === "PostalAddress" || stype === "BreadcrumbList" || stype === "FAQPage");
+    if (pageUrlWrap) pageUrlWrap.classList.toggle("hidden", stype === "PostalAddress" || stype === "BreadcrumbList");
+    if (imgWrap) {
+        const hideImg = stype === "PostalAddress" || stype === "BreadcrumbList" || stype === "FAQPage" || stype === "JobPosting" || stype === "WebSite" || stype === "Thing";
+        imgWrap.classList.toggle("hidden", hideImg);
+        if (imgLabel) {
+            imgLabel.textContent = stype === "VideoObject" ? "Video Thumbnail URL" : (stype === "Corporation" ? "Company Logo URL" : "Image / Logo URL");
+        }
+    }
+
+    // Specific sub-row visibility
+    const extraMetaRow = document.getElementById("schema-extra-meta-row");
+    const extraMetaLabel = document.getElementById("schema-extra-meta-label");
+    if (extraMetaRow) {
+        extraMetaRow.classList.toggle("hidden", stype !== "TechArticle" && stype !== "DigitalDocument");
+        if (extraMetaLabel) {
+            extraMetaLabel.textContent = stype === "DigitalDocument" ? "Encoding Format (MIME Type, e.g. application/pdf)" : "Proficiency Level (e.g. Beginner, Expert)";
+        }
+    }
+
+    const isPostalOnly = stype === "PostalAddress";
+    document.getElementById("schema-org-fields-row")?.classList.toggle("hidden", isPostalOnly);
+    document.getElementById("schema-sameas-wrap")?.classList.toggle("hidden", isPostalOnly);
+    document.getElementById("schema-localbiz-row")?.classList.toggle("hidden", stype !== "LocalBusiness");
+    document.getElementById("schema-search-url-wrap")?.classList.toggle("hidden", stype !== "WebSite");
+    document.getElementById("schema-ispartof-wrap")?.classList.toggle("hidden", stype !== "WebPage" && stype !== "CollectionPage");
+
+    if (stype === "FAQPage") {
+        const faqList = document.getElementById("schema-faq-list");
+        if (faqList && faqList.children.length === 0) {
+            addSchemaFaqRow("What services do you provide?", "We provide end-to-end 3D CAD modeling, drafting, and engineering design services.");
+            addSchemaFaqRow("What file formats are supported?", "We deliver STEP, IGES, DWG, DXF, SLDPRT, RVT, and native CAD formats.");
+        }
+    }
+}
+
+document.getElementById("schema-type")?.addEventListener("change", syncSchemaFormFields);
+document.getElementById("schema-add-faq-btn")?.addEventListener("click", () => addSchemaFaqRow());
+syncSchemaFormFields();
+
 document.getElementById("schema-pdf-btn")?.addEventListener("click", async () => {
     const fileInput = document.getElementById("schema-pdf-upload");
     if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
@@ -532,7 +646,10 @@ document.getElementById("schema-pdf-btn")?.addEventListener("click", async () =>
 
         document.getElementById("schema-headline").value = data.headline || "";
         document.getElementById("schema-desc").value = data.description || "";
-        document.getElementById("schema-author").value = data.author || "";
+        const authorEl = document.getElementById("schema-author");
+        if (authorEl) authorEl.value = data.author || "";
+        const dateEl = document.getElementById("schema-date-published");
+        if (dateEl && data.date_published) dateEl.value = data.date_published;
         hideStatus("schema-pdf-status");
         document.getElementById("schema-gen-btn")?.click();
     } catch (err) {
@@ -544,19 +661,68 @@ document.getElementById("schema-pdf-btn")?.addEventListener("click", async () =>
 
 document.getElementById("schema-gen-btn")?.addEventListener("click", async () => {
     const schema_type = document.getElementById("schema-type").value;
-    const headline = document.getElementById("schema-headline").value.trim();
-    const description = document.getElementById("schema-desc").value.trim();
-    const author = document.getElementById("schema-author").value.trim();
-    const url = document.getElementById("schema-page-url").value.trim();
-    const image = document.getElementById("schema-image-url").value.trim();
+    const val = (id) => (document.getElementById(id)?.value || "").trim();
+
+    const faqs = [];
+    document.querySelectorAll("#schema-faq-list .schema-faq-row").forEach(row => {
+        const q = (row.querySelector(".schema-faq-q")?.value || "").trim();
+        const a = (row.querySelector(".schema-faq-a")?.value || "").trim();
+        if (q && a) faqs.push({ question: q, answer: a });
+    });
+
+    const payload = {
+        schema_type,
+        headline: val("schema-headline"),
+        entity_id: val("schema-entity-id"),
+        description: val("schema-desc"),
+        author: val("schema-author"),
+        publisher: val("schema-publisher"),
+        date_published: val("schema-date-published"),
+        date_modified: val("schema-date-modified"),
+        extra_meta: val("schema-extra-meta"),
+        url: val("schema-page-url"),
+        image: val("schema-image-url"),
+        service_type: val("schema-service-type"),
+        provider_name: val("schema-provider-name"),
+        provider_url: val("schema-provider-url"),
+        service_outputs: val("schema-service-outputs"),
+        area_served: val("schema-area-served"),
+        legal_name: val("schema-legal-name"),
+        phone: val("schema-phone"),
+        email: val("schema-email"),
+        price_range: val("schema-price-range"),
+        opening_hours: val("schema-opening-hours"),
+        street: val("schema-street"),
+        city: val("schema-city"),
+        region: val("schema-region"),
+        postal_code: val("schema-postal"),
+        country: val("schema-country"),
+        same_as: schema_type === "Thing" ? val("schema-thing-sameas") : val("schema-same-as"),
+        in_language: val("schema-in-lang") || "en-US",
+        search_url: val("schema-search-url"),
+        is_part_of: val("schema-is-part-of"),
+        breadcrumbs: val("schema-breadcrumbs"),
+        faqs,
+        upload_date: val("schema-video-upload-date"),
+        duration: val("schema-video-duration"),
+        content_url: val("schema-video-content-url"),
+        embed_url: val("schema-video-embed-url"),
+        job_org: val("schema-job-org"),
+        employment_type: val("schema-job-type"),
+        date_posted: val("schema-job-posted"),
+        valid_through: val("schema-job-valid-through"),
+        job_city: val("schema-job-city"),
+        job_country: val("schema-job-country"),
+        job_remote: !!document.getElementById("schema-job-remote")?.checked,
+    };
 
     try {
         const resp = await fetch(`${API_BASE}/api/schema-gen`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ schema_type, headline, description, author, url, image })
+            body: JSON.stringify(payload)
         });
-        if (!resp.ok) throw new Error("Generation failed");
+        if (!resp.ok) throw new Error(await resp.text());
         const data = await resp.json();
         currentSchemaCode = data.json_ld_code;
 
@@ -574,11 +740,25 @@ document.getElementById("schema-copy-btn")?.addEventListener("click", () => {
 });
 
 document.getElementById("schema-clear-btn")?.addEventListener("click", () => {
-    document.getElementById("schema-headline").value = "";
-    document.getElementById("schema-desc").value = "";
-    document.getElementById("schema-author").value = "";
-    document.getElementById("schema-page-url").value = "";
-    document.getElementById("schema-image-url").value = "";
+    [
+        "schema-headline", "schema-entity-id", "schema-desc", "schema-author", "schema-publisher",
+        "schema-date-published", "schema-date-modified", "schema-extra-meta", "schema-page-url",
+        "schema-image-url", "schema-service-type", "schema-provider-name", "schema-provider-url",
+        "schema-service-outputs", "schema-area-served", "schema-legal-name", "schema-phone",
+        "schema-email", "schema-price-range", "schema-opening-hours", "schema-street", "schema-city",
+        "schema-region", "schema-postal", "schema-country", "schema-same-as", "schema-search-url",
+        "schema-is-part-of", "schema-breadcrumbs", "schema-video-upload-date", "schema-video-duration",
+        "schema-video-content-url", "schema-video-embed-url", "schema-job-org", "schema-job-posted",
+        "schema-job-valid-through", "schema-job-city", "schema-job-country", "schema-thing-sameas"
+    ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+    });
+    const remoteCb = document.getElementById("schema-job-remote");
+    if (remoteCb) remoteCb.checked = false;
+    const faqList = document.getElementById("schema-faq-list");
+    if (faqList) faqList.innerHTML = "";
+    syncSchemaFormFields();
     document.getElementById("schema-results-container").classList.add("hidden");
 });
 
@@ -653,6 +833,29 @@ document.getElementById("shorts-clear-btn")?.addEventListener("click", () => {
 // ========================================================
 // 7. TOOL: UNIVERSAL VIDEO DOWNLOADER (FROM UNIVERSAL_DOWNLOADER.PY)
 // ========================================================
+let currentVideoDirectUrl = "";
+
+document.getElementById("video-clear-btn")?.addEventListener("click", () => {
+    const inp = document.getElementById("video-url-input");
+    if (inp) inp.value = "";
+    const player = document.getElementById("video-player-preview");
+    if (player) {
+        player.pause();
+        player.removeAttribute("src");
+        player.classList.add("hidden");
+    }
+    document.getElementById("video-results-container")?.classList.add("hidden");
+    hideStatus("video-status");
+    currentVideoDirectUrl = "";
+});
+
+document.getElementById("video-copy-url-btn")?.addEventListener("click", () => {
+    if (!currentVideoDirectUrl) return;
+    navigator.clipboard.writeText(currentVideoDirectUrl).then(() => {
+        alert("Direct video stream link copied to clipboard!");
+    });
+});
+
 document.getElementById("video-fetch-btn")?.addEventListener("click", async () => {
     const url = document.getElementById("video-url-input").value.trim();
     if (!url) return alert("Please enter a video URL (YouTube, Instagram Reel, etc.)");
@@ -662,48 +865,101 @@ document.getElementById("video-fetch-btn")?.addEventListener("click", async () =
     showStatus("video-status", "Extracting video metadata and direct media streams...", true);
     document.getElementById("video-results-container").classList.add("hidden");
 
+    const player = document.getElementById("video-player-preview");
+    if (player) {
+        player.pause();
+        player.removeAttribute("src");
+        player.classList.add("hidden");
+    }
+
     try {
         const resp = await fetch(`${API_BASE}/api/video-downloader`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ url })
         });
-        if (!resp.ok) throw new Error(await resp.text());
         const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "Video extraction failed");
 
         document.getElementById("video-title").textContent = data.title;
         document.getElementById("video-channel").textContent = data.uploader;
         document.getElementById("video-duration").textContent = data.duration;
         document.getElementById("video-thumb-img").src = data.thumbnail || "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='140'><rect fill='%23e2e8f0' width='240' height='140'/><text fill='%2364748b' x='50%' y='50%' dominant-baseline='middle' text-anchor='middle'>No Thumbnail</text></svg>";
-        
+
         const srcLink = document.getElementById("video-source-link");
         srcLink.href = data.source_url;
 
+        currentVideoDirectUrl = data.download_url || "";
+
+        const primaryBtn = document.getElementById("video-primary-download-btn");
+        const copyBtn = document.getElementById("video-copy-url-btn");
+        const downloadHref = data.proxy_download_url || data.download_url || "";
+        if (primaryBtn) {
+            if (downloadHref) {
+                primaryBtn.href = downloadHref;
+                primaryBtn.setAttribute("download", data.filename || "video.mp4");
+                if (data.proxy_download_url) {
+                    primaryBtn.removeAttribute("target");
+                } else {
+                    primaryBtn.setAttribute("target", "_blank");
+                }
+                primaryBtn.classList.remove("hidden");
+            } else {
+                primaryBtn.classList.add("hidden");
+            }
+        }
+        if (copyBtn) {
+            copyBtn.classList.toggle("hidden", !currentVideoDirectUrl);
+        }
+
+        if (player && data.download_url && !data.download_url.includes(".m3u8")) {
+            player.src = data.download_url;
+            player.classList.remove("hidden");
+        }
+
         const formatsList = document.getElementById("video-formats-list");
+        const noteEl = document.getElementById("video-download-note");
         formatsList.innerHTML = "";
+        if (noteEl) noteEl.textContent = "";
 
         if (data.formats && data.formats.length > 0) {
             data.formats.forEach(fmt => {
                 const link = document.createElement("a");
-                link.href = fmt.url;
-                link.target = "_blank";
+                const useProxy = Boolean(fmt.proxy_url);
+                link.href = useProxy ? fmt.proxy_url : fmt.url;
+                link.setAttribute("download", fmt.filename || `video.${fmt.ext || "mp4"}`);
+                if (!useProxy) {
+                    link.target = "_blank";
+                    link.rel = "noopener";
+                }
                 link.className = "btn download";
                 link.style.padding = "6px 14px";
                 link.style.fontSize = "12px";
-                link.textContent = `↓ Download ${fmt.resolution} (${fmt.ext.toUpperCase()})`;
+
+                const tag = fmt.has_video && fmt.has_audio ? "" : (!fmt.has_video ? " [Audio]" : " [Video Only]");
+                const sizeTxt = fmt.filesize_mb ? ` • ${fmt.filesize_mb} MB` : "";
+                link.textContent = `↓ ${fmt.resolution} (${(fmt.ext || "mp4").toUpperCase()}${tag}${sizeTxt})`;
                 formatsList.appendChild(link);
             });
+            if (noteEl) {
+                const hasDirectOnly = data.formats.some(f => !f.proxy_url);
+                noteEl.textContent = hasDirectOnly
+                    ? "Tip: If a large video opens in a new tab instead of auto-saving, click the 3-dots menu (⋮) → Download or press Ctrl+S."
+                    : "Direct file download enabled (audio + video streams prioritized).";
+            }
         } else if (data.download_url) {
             const link = document.createElement("a");
-            link.href = data.download_url;
+            link.href = data.proxy_download_url || data.download_url;
             link.target = "_blank";
+            link.rel = "noopener";
+            link.setAttribute("download", data.filename || "video.mp4");
             link.className = "btn download";
             link.style.padding = "6px 14px";
             link.style.fontSize = "12px";
-            link.textContent = "↓ Direct Stream Link ↗";
+            link.textContent = "↓ Download Direct Stream";
             formatsList.appendChild(link);
         } else {
-            formatsList.innerHTML = `<span style="font-size:12px; color:var(--text-muted);">Direct download unavailable for this stream type. Click 'Open Original' above.</span>`;
+            formatsList.innerHTML = `<span style="font-size:12px; color:var(--text-muted);">No downloadable stream returned. Click 'Open Original ↗' above.</span>`;
         }
 
         document.getElementById("video-results-container").classList.remove("hidden");
@@ -728,7 +984,7 @@ function parseChecklistUrls(raw) {
     // Extract http/https URLs even if pasted from visual tree (├──, └──, etc.)
     const matches = raw.match(/https?:\/\/[^\s,|"'<>]+/gi);
     if (matches && matches.length > 0) {
-        return Array.from(new Set(matches.map(u => u.trim()))).slice(0, 30);
+        return Array.from(new Set(matches.map(u => u.trim()))).slice(0, 100);
     }
     // Fallback: line/space/comma split cleaning tree chars
     const lines = raw
@@ -736,7 +992,7 @@ function parseChecklistUrls(raw) {
         .split(/[\n,\s]+/)
         .map(s => s.trim())
         .filter(s => s.length > 3 && s.includes("."));
-    return Array.from(new Set(lines)).slice(0, 30);
+    return Array.from(new Set(lines)).slice(0, 100);
 }
 
 const checklistInputEl = document.getElementById("checklist-url-input");
@@ -1108,7 +1364,61 @@ document.getElementById("checklist-page-select")?.addEventListener("change", (e)
     }
 });
 
+async function discoverChecklistUrls(autoRun = false) {
+    const srcEl = document.getElementById("checklist-auto-source");
+    const limitEl = document.getElementById("checklist-auto-limit");
+    const loadBtn = document.getElementById("checklist-load-source-btn");
+    const runBtn = document.getElementById("checklist-auto-run-btn");
+
+    const sourceUrl = (srcEl?.value || "").trim();
+    if (!sourceUrl) return alert("Please enter a website URL, /robots.txt URL, or sitemap.xml URL.");
+    const maxUrls = parseInt(limitEl?.value || "30", 10) || 30;
+
+    if (loadBtn) loadBtn.disabled = true;
+    if (runBtn) runBtn.disabled = true;
+    showStatus("checklist-discover-status", `Scanning ${escapeHtml(sourceUrl)} for sitemaps & page URLs...`, true);
+
+    try {
+        const resp = await fetch(`${API_BASE}/api/full-checklist-audit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                action: "discover_urls",
+                source_url: sourceUrl,
+                max_urls: maxUrls
+            })
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "Discovery failed");
+
+        const urls = data.urls || [];
+        if (checklistInputEl) {
+            checklistInputEl.value = urls.join("\n");
+            checklistInputEl.dispatchEvent(new Event("input"));
+        }
+        const totalMsg = data.total_found && data.total_found > urls.length
+            ? ` (loaded top ${urls.length} of ${data.total_found} found across ${(data.sitemaps_checked || []).length} sitemap(s))`
+            : ` across ${(data.sitemaps_checked || []).length} sitemap(s)`;
+        showStatus("checklist-discover-status", `✅ Loaded ${urls.length} page URL(s)${totalMsg}.`, false);
+
+        if (autoRun && urls.length > 0) {
+            document.getElementById("checklist-run-btn")?.click();
+        }
+    } catch (err) {
+        showStatus("checklist-discover-status", `❌ ${escapeHtml(err.message)}`, false);
+    } finally {
+        if (loadBtn) loadBtn.disabled = false;
+        if (runBtn) runBtn.disabled = false;
+    }
+}
+
+document.getElementById("checklist-load-source-btn")?.addEventListener("click", () => discoverChecklistUrls(false));
+document.getElementById("checklist-auto-run-btn")?.addEventListener("click", () => discoverChecklistUrls(true));
+
 document.getElementById("checklist-clear-btn")?.addEventListener("click", () => {
+    const srcEl = document.getElementById("checklist-auto-source");
+    if (srcEl) srcEl.value = "";
+    hideStatus("checklist-discover-status");
     if (checklistInputEl) checklistInputEl.value = "";
     if (checklistCountEl) checklistCountEl.textContent = "0 URLs";
     document.getElementById("checklist-results-container").classList.add("hidden");
